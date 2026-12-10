@@ -54,7 +54,11 @@
       Stopgap: the Landau loss peak is shifted by (λ̄ − ⟨λ⟩_Landau)·ξ (−1.7 ξ at
       κ = 0.0099); to be replaced by a κ-truncated Landau (u → u·u_max(κ, β²)).
 - [ ] Vavilov κ-band gaps: λ independent of κ for κ ∈ (0.072, 0.1) and
-      (0.72, 1.0) ([#343]).
+      (0.72, 1.0) ([#343]).  There the sampler is that of the band edge, so its
+      centring offset is |⟨λ⟩ − λ̄| ≈ 0.34; the centred sampler itself still has
+      near-zero mean in the gaps.  The
+      `vavilov_mean_near_lambda_bar` guard skips these gaps via the generated
+      band edges; sharing boundary nodes removes the skip automatically.
 - [ ] Profile STRAGG 2 Vavilov overhead on the straggling benchmark ([#211]); current
       20k-history timing is still ~2x faster than SH12A, but OSH's relative
       STRAGG 2 cost over STRAGG 0 is larger.  Check

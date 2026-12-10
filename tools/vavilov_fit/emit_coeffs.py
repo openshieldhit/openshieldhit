@@ -69,6 +69,13 @@ def main():
     mom = clamped_u_moments([h for h, _, _ in UBANDS], [k for _, k, _ in UBANDS], umid, uhalf, MAXP, ulo, UMAX)
     mean_tab = np.einsum("bukt,uk->bt", coef, mom)
 
+    # Centred coefficients: the Horner constant term is a_0 = Σ_i t_i · c[0][i],
+    # so subtracting mean[b] from the constant-term row of every u-band of κ-band
+    # b makes the runtime return λ − ⟨λ⟩ at exactly the cost of λ.  Only these
+    # are shipped; the uncentred λ is recovered as centred + mean (tests only).
+    coef_c = coef.copy()
+    coef_c[:, :, 0, :] -= mean_tab[:, None, :]
+
     ukind = [KIND_ID[k] for _, k, _ in UBANDS]
     udeg = [m for _, _, m in UBANDS]
     uhi = [h for h, _, _ in UBANDS]
@@ -168,9 +175,11 @@ def main():
         f.write(f"static double const osh_vav_mean[{flatm.size}] = {{\n")
         f.writelines("    " + ", ".join(fmt(v) for v in flatm[i : i + 6]) + ",\n" for i in range(0, flatm.size, 6))
         f.write("};\n")
-        f.write("\n/* coef[kband][uband][power][cheb_term], flat row-major */\n")
-        flat = coef.reshape(-1)
-        f.write(f"static double const osh_vav_coef[{flat.size}] = {{\n")
+        f.write("\n/* CENTRED coefficients, coef[kband][uband][power][cheb_term], flat row-major:\n")
+        f.write(" * the power-0 rows have osh_vav_mean[kband] subtracted, so Horner over these\n")
+        f.write(" * yields lambda - <lambda>; add the mean back for the uncentred lambda. */\n")
+        flat = coef_c.reshape(-1)
+        f.write(f"static double const osh_vav_coef_c[{flat.size}] = {{\n")
         f.writelines("    " + ", ".join(fmt(v) for v in flat[i : i + 6]) + ",\n" for i in range(0, flat.size, 6))
         f.write("};\n\n#endif /* OSH_PHYSICS_STRAG_VAVILOV_COEFFS_H */\n")
     print("wrote", os.path.normpath(HDR))

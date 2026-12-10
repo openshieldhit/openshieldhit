@@ -77,9 +77,10 @@ double osh_physics_strag_vavilov_lambda_mean_log(double log_kappa, double beta2)
  * @brief Centred sample λ(u) − ⟨λ⟩ at (ln κ, β²).
  *
  * @details Same as @ref osh_physics_strag_vavilov_lambda_log minus
- * @ref osh_physics_strag_vavilov_lambda_mean_log, in one pass sharing the
- * Chebyshev basis.  Averages to zero over u, so ΔE = ξ·(λ − ⟨λ⟩) preserves the
- * CSDA mean loss.
+ * @ref osh_physics_strag_vavilov_lambda_mean_log, at the cost of a single λ
+ * evaluation: the generator folds the mean into the shipped (centred)
+ * coefficients.  Averages to zero over u, so ΔE = ξ·(λ − ⟨λ⟩) preserves the
+ * CSDA mean loss.  This is the transport hot-path entry.
  *
  * @param[in] log_kappa  Natural logarithm of κ.
  * @param[in] beta2      Projectile β².
