@@ -12,6 +12,8 @@
 #define OSH_LAN_MAXP 7
 #define OSH_LAN_UMIN 1.0000000000e-03
 #define OSH_LAN_UMAX 0.995000
+/* Mean of this clamped evaluator over u in (0,1); see emit_landau.py. */
+#define OSH_LAN_LAMBDA_MEAN (+5.870646750770e+00)
 
 static double const osh_lan_uhi[] = {+5.0000000000e-02, +6.0000000000e-01, +9.5000000000e-01, +9.9510000000e-01};
 static int const osh_lan_kind[] = {0, 1, 2, 2};

@@ -3,6 +3,8 @@
 #include <math.h>
 
 #include "openshieldhit/const.h"
+#include "physics/atomic/osh_physics_strag_landau.h"
+#include "physics/atomic/osh_physics_strag_vavilov.h"
 
 static double emax_from_gamma_beta2(double gamma, double mass_mev, double beta2) {
     double ratio; /* electron-to-projectile mass ratio mₑ/M       */
@@ -64,4 +66,13 @@ double osh_physics_strag_lambda_bar_log(double log_kappa, double beta2) {
     }
     /* λ̄ = −β² − ln κ + (γ_Euler − 1) */
     return -beta2 - log_kappa + (OSH_EULER_GAMMA - 1.0);
+}
+
+double osh_physics_strag_dlambda_log(double log_kappa, double beta2, double u) {
+    if (log_kappa >= OSH_STRAG_LOG_KAPPA_LANDAU) {
+        return osh_physics_strag_vavilov_dlambda_log(log_kappa, beta2, u);
+    }
+    /* Landau has no finite mean: subtract the clamped sampler's own mean, not the
+     * Vavilov λ̄ (#344).  Mean-preserving, but the loss peak shifts by (λ̄ − ⟨λ⟩)·ξ. */
+    return osh_physics_strag_landau_lambda(u) - osh_physics_strag_landau_lambda_mean();
 }

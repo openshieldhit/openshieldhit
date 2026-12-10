@@ -86,6 +86,42 @@ def fit_region(cache, u_lo, u_hi, kind, ki, blo, bhi, mdeg, ndeg, iters=8):
     return ac, bc, md, xmid, xhalf
 
 
+def clamped_u_moments(uhi, kinds, xmid, xhalf, maxp, umin, umax):
+    """u-moments M[ub, k] = E_u[ 1{band(u)=ub} · xn_ub(u)^k ], u ~ U(0, 1), of the
+    runtime piecewise-polynomial evaluator *exactly as the C code runs it*: u is
+    clamped to [umin, umax], then band ub is the first with u <= uhi[ub].
+
+    Because the sampler is polynomial in xn with coefficients linear in the fit
+    coefficients, its own mean is ⟨λ⟩ = Σ_ub Σ_k c[ub][k] · M[ub, k], exact for
+    the shipped coefficients (no extra fitting error).  The clamped ends are
+    point masses: umin at u = umin and (1 − umax) at u = umax."""
+    from scipy.integrate import quad
+
+    def band_of(u):
+        for ub in range(len(uhi) - 1):
+            if u <= uhi[ub]:
+                return ub
+        return len(uhi) - 1
+
+    def xn(u, ub):
+        return (xform(u, kinds[ub]) - xmid[ub]) / xhalf[ub]
+
+    M = np.zeros((len(uhi), maxp))
+    lo = umin
+    for ub in range(len(uhi)):
+        hi = min(uhi[ub], umax) if ub < len(uhi) - 1 else umax
+        if hi > lo:
+            for k in range(maxp):
+                M[ub, k], _ = quad(lambda u: xn(u, ub) ** k, lo, hi,
+                                   epsabs=1e-14, epsrel=1e-12, limit=200)
+        lo = max(lo, hi)
+    b0, b1 = band_of(umin), band_of(umax)
+    for k in range(maxp):
+        M[b0, k] += umin * xn(umin, b0) ** k
+        M[b1, k] += (1.0 - umax) * xn(umax, b1) ** k
+    return M
+
+
 def kbands_by_index(nk, nbands, overlap=1):
     """Contiguous κ-index bands (>= NKA nodes each) with 1-node overlap."""
     edges = np.linspace(0, nk, nbands + 1).astype(int)

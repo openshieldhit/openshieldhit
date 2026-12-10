@@ -37,6 +37,8 @@ extern "C" {
  * in between, Vavilov.  Matches the GEANT3 GFLUCT thresholds. */
 #define OSH_STRAG_KAPPA_GAUSS 10.0
 #define OSH_STRAG_KAPPA_LANDAU 0.01
+/* ln(OSH_STRAG_KAPPA_LANDAU), so the dispatcher can compare against ln κ without a log call. */
+#define OSH_STRAG_LOG_KAPPA_LANDAU (-4.6051701859880909)
 
 /** Energy-loss straggling model; integer values mirror enum
  *  osh_transport_straggling_mode. */
@@ -98,8 +100,9 @@ double osh_physics_strag_kappa(double xi, double e_max);
 /**
  * @brief Reduced-mean λ̄ of the Vavilov/Landau variable for this step.
  *
- * @details λ̄ = −β² − ln κ + (γ_Euler − 1).  The sampled fluctuation of the
- * energy loss is ΔE = ξ·(λ − λ̄), which is mean-preserving by construction.
+ * @details λ̄ = −β² − ln κ + (γ_Euler − 1), the mean of the exact (untruncated)
+ * Vavilov distribution.  The transport does not subtract λ̄ from sampled λ: the
+ * samplers' own means differ from it (see @ref osh_physics_strag_dlambda_log).
  *
  * @param[in] kappa  Vavilov parameter κ (> 0).
  * @param[in] beta2  Projectile β².
@@ -118,6 +121,31 @@ double osh_physics_strag_lambda_bar(double kappa, double beta2);
  * @returns λ̄ (dimensionless), or NAN for a non-finite @p log_kappa.
  */
 double osh_physics_strag_lambda_bar_log(double log_kappa, double beta2);
+
+/**
+ * @brief Centred reduced fluctuation λ − ⟨λ⟩ for one STRAGG 2 step.
+ *
+ * @details Selects the λ-sampler by κ — Vavilov for κ ≥ OSH_STRAG_KAPPA_LANDAU,
+ * universal Landau below — and subtracts that sampler's own mean ⟨λ⟩ over
+ * u ∈ (0, 1), so the caller forms ΔE = ξ·(λ − ⟨λ⟩) and the CSDA mean loss is
+ * preserved on every branch to ~1e-7·ξ (#344): ⟨λ⟩ is integrated in double
+ * precision, while the Vavilov runtime transform uses logf/log1pf.  The
+ * transport's clamp of the exit energy to [cutoff, E₀] can still shift the
+ * mean for steps whose draws it clips.  ⟨λ⟩ is not the analytic λ̄ of
+ * @ref osh_physics_strag_lambda_bar: the samplers clamp u (and the Landau mean is
+ * infinite), so subtracting λ̄ biased the mean loss by up to ~2.7ξ below κ = 0.01.
+ * In the Landau branch the price is a loss peak shifted by (λ̄ − ⟨λ⟩_Landau)·ξ
+ * (−1.74ξ at κ = 0.0099, β² = 0.06).
+ * The Gaussian regime
+ * (κ ≥ OSH_STRAG_KAPPA_GAUSS) is not handled here; it needs an RNG Gaussian draw
+ * and stays with the caller.
+ *
+ * @param[in] log_kappa  Natural logarithm of κ (finite).
+ * @param[in] beta2      Projectile β².
+ * @param[in] u          Uniform deviate in (0, 1).
+ * @returns λ − ⟨λ⟩ (dimensionless).
+ */
+double osh_physics_strag_dlambda_log(double log_kappa, double beta2, double u);
 
 #ifdef __cplusplus
 }
