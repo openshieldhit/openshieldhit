@@ -17,8 +17,9 @@
  * osh_physics_strag_vavilov_coeffs.h by tools/vavilov_fit) are
  * OpenShieldHIT-specific, regenerated from the distribution.
  *
- * The caller forms the energy-loss fluctuation ΔE = ξ·(λ − λ̄) and adds it to the
- * CSDA mean loss (see osh_physics_strag.h for ξ and λ̄).
+ * The caller forms the energy-loss fluctuation ΔE = ξ·(λ − ⟨λ⟩) and adds it to
+ * the CSDA mean loss, with ⟨λ⟩ the mean of this sampler (see
+ * osh_physics_strag_vavilov_lambda_mean_log and osh_physics_strag.h for ξ).
  *
  * Pure function of (κ, β², u): no RNG, no state — the RNG draw stays in the
  * caller so a batched SoA form can be added without changing call sites.
@@ -55,6 +56,38 @@ double osh_physics_strag_vavilov_lambda(double kappa, double beta2, double u);
  * @returns λ (dimensionless).
  */
 double osh_physics_strag_vavilov_lambda_log(double log_kappa, double beta2, double u);
+
+/**
+ * @brief Mean ⟨λ⟩ of this sampler over u ∈ (0, 1) at (ln κ, β²).
+ *
+ * @details The mean of the function actually sampled — the fitted polynomial
+ * with u clamped to [OSH_VAV_UMIN, OSH_VAV_UMAX] and κ, β² clamped to the fitted
+ * domain — not the analytic λ̄ of the exact distribution.  The two differ by the
+ * truncated high-loss tail and the fit error (up to ~0.1 near κ = 0.01).
+ * Integrated from the shipped coefficients by tools/vavilov_fit; matches the
+ * runtime (single-precision log transform) to ~1e-7.
+ *
+ * @param[in] log_kappa  Natural logarithm of κ.
+ * @param[in] beta2      Projectile β².
+ * @returns ⟨λ⟩ (dimensionless).
+ */
+double osh_physics_strag_vavilov_lambda_mean_log(double log_kappa, double beta2);
+
+/**
+ * @brief Centred sample λ(u) − ⟨λ⟩ at (ln κ, β²).
+ *
+ * @details Same as @ref osh_physics_strag_vavilov_lambda_log minus
+ * @ref osh_physics_strag_vavilov_lambda_mean_log, at the cost of a single λ
+ * evaluation: the generator folds the mean into the shipped (centred)
+ * coefficients.  Averages to zero over u, so ΔE = ξ·(λ − ⟨λ⟩) preserves the
+ * CSDA mean loss.  This is the transport hot-path entry.
+ *
+ * @param[in] log_kappa  Natural logarithm of κ.
+ * @param[in] beta2      Projectile β².
+ * @param[in] u          Uniform deviate in (0, 1).
+ * @returns λ − ⟨λ⟩ (dimensionless).
+ */
+double osh_physics_strag_vavilov_dlambda_log(double log_kappa, double beta2, double u);
 
 #ifdef __cplusplus
 }

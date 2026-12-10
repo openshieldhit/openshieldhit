@@ -1,7 +1,7 @@
-/* Unit tests for the energy-straggling kinematics helpers (ξ, E_max, κ, λ̄) and
- * the Bohr Gaussian width.  Reference values are hand-computed from the analytic
- * definitions (proton, T = 200 MeV, water-like Z/A), not copied from any
- * tabulated third-party numbers. */
+/* Unit tests for the energy-straggling kinematics helpers (ξ, E_max, κ, λ̄), the
+ * STRAGG 2 mean-preservation property, and the Bohr Gaussian width.  Reference
+ * values are hand-computed from the analytic definitions (proton, T = 200 MeV,
+ * water-like Z/A), not copied from any tabulated third-party numbers. */
 
 #include <math.h>
 #include <stdio.h>
@@ -60,6 +60,54 @@ static void test_lambda_bar(void) {
     ASSERT_TRUE(isnan(osh_physics_strag_lambda_bar_log(-INFINITY, 0.32)));
 }
 
+/* STRAGG 2 is mean-preserving on every branch: over u ∈ (0, 1) the sampled
+ * fluctuation λ − ⟨λ⟩ averages to zero, so ⟨ΔE⟩ = ξ·⟨λ − ⟨λ⟩⟩ leaves the CSDA mean
+ * loss unchanged.  κ straddles the Landau/Vavilov switch at 0.01 and spans the
+ * Vavilov range; β² includes values outside the fitted [0.05, 0.99] (clamped).
+ * The average is a midpoint rule on a fine uniform u grid (issue #344). */
+static void test_dlambda_mean_preserving(void) {
+    static double const kappas[] = {0.001, 0.005, 0.0099, 0.0101, 0.05, 1.0, 9.9};
+    static double const beta2s[] = {0.01, 0.06, 0.3, 0.6, 0.99};
+    size_t const n_kappa = sizeof(kappas) / sizeof(kappas[0]);
+    size_t const n_beta2 = sizeof(beta2s) / sizeof(beta2s[0]);
+    long const n_u = 100000L; /* midpoint-rule nodes over u ∈ (0, 1) */
+    double const tol = 0.01;  /* |⟨ΔE⟩| / ξ */
+    size_t ik;
+    size_t ib;
+    long iu;
+    double log_kappa;
+    double sum;  /* Σ (λ − ⟨λ⟩) over the u grid */
+    double bias; /* ⟨ΔE⟩ / ξ for this (κ, β²) */
+    double worst;
+
+    worst = 0.0;
+    for (ik = 0u; ik < n_kappa; ++ik) {
+        log_kappa = log(kappas[ik]);
+        for (ib = 0u; ib < n_beta2; ++ib) {
+            sum = 0.0;
+            for (iu = 0L; iu < n_u; ++iu) {
+                sum += osh_physics_strag_dlambda_log(log_kappa, beta2s[ib], ((double) iu + 0.5) / (double) n_u);
+            }
+            bias = sum / (double) n_u;
+            /* fabs(NaN) > x is false: catch a non-finite mean explicitly. */
+            ASSERT_TRUE(isfinite(bias));
+            if (fabs(bias) > tol) {
+                fprintf(stderr,
+                        "dlambda mean bias %+.4f xi at kappa=%g beta2=%g (tol %g)\n",
+                        bias,
+                        kappas[ik],
+                        beta2s[ib],
+                        tol);
+            }
+            if (fabs(bias) > worst) {
+                worst = fabs(bias);
+            }
+        }
+    }
+    printf("dlambda_mean_preserving: worst |<dE>|/xi = %.3e\n", worst);
+    ASSERT_TRUE(worst <= tol);
+}
+
 /* Bohr σ ∝ sqrt(d); guards on non-physical inputs. */
 static void test_sigma_guards_and_scaling(void) {
     double s1;
@@ -108,6 +156,10 @@ static int run_named_test(char const *name) {
         test_lambda_bar();
         return 0;
     }
+    if (strcmp(name, "dlambda_mean_preserving") == 0) {
+        test_dlambda_mean_preserving();
+        return 0;
+    }
     if (strcmp(name, "sigma_guards_and_scaling") == 0) {
         test_sigma_guards_and_scaling();
         return 0;
@@ -127,6 +179,7 @@ int main(int argc, char *argv[]) {
     test_xi_water_step();
     test_kappa();
     test_lambda_bar();
+    test_dlambda_mean_preserving();
     test_sigma_guards_and_scaling();
     test_sigma_relativistic_factor();
     printf("All osh_physics_strag tests passed.\n");
