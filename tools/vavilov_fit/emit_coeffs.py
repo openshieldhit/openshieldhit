@@ -12,16 +12,16 @@ reference.
 """
 
 import os
+
 import numpy as np
-from fit_vavilov import clamped_u_moments, fit_region, kbands_by_index, NKA, NBE, NT
+from fit_vavilov import NBE, NKA, NT, clamped_u_moments, fit_region, kbands_by_index
 
 HERE = os.path.dirname(__file__)
-HDR = os.path.join(HERE, "..", "..", "src", "physics", "atomic",
-                   "osh_physics_strag_vavilov_coeffs.h")
+HDR = os.path.join(HERE, "..", "..", "src", "physics", "atomic", "osh_physics_strag_vavilov_coeffs.h")
 
 BLO, BHI = 0.05, 0.99
-NKB = 3  # wide κ-bands: many nodes per band vs NKA=4 keeps the κ-fit
-         # over-determined (avoids between-node oscillation in the small-κ tail)
+# Wide κ-bands keep the κ-fit overdetermined and avoid between-node oscillation in the small-κ tail.
+NKB = 3
 KIND_ID = {"nlog": 0, "u": 1, "nlog1mu": 2}
 UBANDS = [(0.05, "nlog", 6), (0.60, "u", 5), (0.95, "nlog1mu", 6), (0.9951, "nlog1mu", 6)]
 UMAX = 0.995  # runtime u clamp (upper); the lower clamp is the cache's U.min()
@@ -40,20 +40,22 @@ def main():
     # dispatch boundaries: geometric midpoint between adjacent bands' edge nodes
     kdisp_hi, klo, khi = [], [], []
     for b, ki in enumerate(kbands):
-        klo.append(float(K[ki[0]])); khi.append(float(K[ki[-1]]))
+        klo.append(float(K[ki[0]]))
+        khi.append(float(K[ki[-1]]))
         if b < NKB - 1:
-            kdisp_hi.append(float(np.sqrt(K[kbands[b][-1]] * K[kbands[b + 1][0]])))
+            kdisp_hi.append(float(np.sqrt(K[ki[-1]] * K[kbands[b + 1][0]])))
     kdisp_hi.append(1.0e30)  # last band catches up to κ=10
 
     ulo = U.min()
     coef = np.zeros((NKB, len(UBANDS), MAXP, NT))
-    umid = np.zeros(len(UBANDS)); uhalf = np.zeros(len(UBANDS))
+    umid = np.zeros(len(UBANDS))
+    uhalf = np.zeros(len(UBANDS))
     worst = 0.0
     for b, ki in enumerate(kbands):
         lo = ulo
         for ub, (uhi, kind, mdeg) in enumerate(UBANDS):
             ac, _, md, xm, xh = fit_region(cache, lo, uhi, kind, ki, BLO, BHI, mdeg, 0)
-            coef[b, ub, :mdeg + 1, :] = ac
+            coef[b, ub, : mdeg + 1, :] = ac
             umid[ub], uhalf[ub] = xm, xh
             worst = max(worst, md)
             lo = uhi
@@ -64,8 +66,7 @@ def main():
     # mean[b][i] = Σ_ub Σ_k coef[b,ub,k,i] · M[ub,k] and M the u-moments of the
     # clamped piecewise evaluator.  Exact for these coefficients; the transport
     # subtracts it instead of the analytic λ̄ to stay mean-preserving (#344).
-    mom = clamped_u_moments([h for h, _, _ in UBANDS], [k for _, k, _ in UBANDS],
-                            umid, uhalf, MAXP, ulo, UMAX)
+    mom = clamped_u_moments([h for h, _, _ in UBANDS], [k for _, k, _ in UBANDS], umid, uhalf, MAXP, ulo, UMAX)
     mean_tab = np.einsum("bukt,uk->bt", coef, mom)
 
     ukind = [KIND_ID[k] for _, k, _ in UBANDS]
@@ -140,7 +141,7 @@ def main():
         f.write(f"#define OSH_VAV_NKA {NKA}\n#define OSH_VAV_NBE {NBE}\n")
         f.write(f"#define OSH_VAV_NT {NT}\n#define OSH_VAV_NKB {NKB}\n")
         f.write(f"#define OSH_VAV_NUB {len(UBANDS)}\n#define OSH_VAV_MAXP {MAXP}\n\n")
-        f.write(f"/* xform id: 0=-log(u) 1=u 2=-log(1-u) ; beta2 norm range */\n")
+        f.write("/* xform id: 0=-log(u) 1=u 2=-log(1-u) ; beta2 norm range */\n")
         f.write(f"#define OSH_VAV_BLO {BLO:.6f}\n#define OSH_VAV_BHI {BHI:.6f}\n")
         f.write(f"#define OSH_VAV_UMIN {ulo:.10e}\n#define OSH_VAV_UMAX {UMAX}\n\n")
 
@@ -165,14 +166,12 @@ def main():
         f.write("\n/* Sampler mean over u in (0,1): <lambda> = sum_i t[i]*mean[kband][i] */\n")
         flatm = mean_tab.reshape(-1)
         f.write(f"static double const osh_vav_mean[{flatm.size}] = {{\n")
-        for i in range(0, flatm.size, 6):
-            f.write("    " + ", ".join(fmt(v) for v in flatm[i:i + 6]) + ",\n")
+        f.writelines("    " + ", ".join(fmt(v) for v in flatm[i : i + 6]) + ",\n" for i in range(0, flatm.size, 6))
         f.write("};\n")
         f.write("\n/* coef[kband][uband][power][cheb_term], flat row-major */\n")
         flat = coef.reshape(-1)
         f.write(f"static double const osh_vav_coef[{flat.size}] = {{\n")
-        for i in range(0, flat.size, 6):
-            f.write("    " + ", ".join(fmt(v) for v in flat[i:i + 6]) + ",\n")
+        f.writelines("    " + ", ".join(fmt(v) for v in flat[i : i + 6]) + ",\n" for i in range(0, flat.size, 6))
         f.write("};\n\n#endif /* OSH_PHYSICS_STRAG_VAVILOV_COEFFS_H */\n")
     print("wrote", os.path.normpath(HDR))
 
