@@ -4,7 +4,7 @@
 /**
  * @file osh_physics_strag_landau.h
  *
- * @brief Landau energy-straggling sampler (thin-absorber regime κ < 0.01).
+ * @brief Landau energy-straggling sampler (thin-absorber regime κ < 1e-3).
  *
  * @details
  * Returns the universal reduced Landau variable λ for a uniform deviate u, from
@@ -17,8 +17,12 @@
  * osh_physics_strag_landau_coeffs.h by tools/vavilov_fit) are
  * OpenShieldHIT-specific, regenerated from the distribution.
  *
- * The caller forms ΔE = ξ·(λ − ⟨λ⟩), with ⟨λ⟩ this sampler's own mean
- * (osh_physics_strag_landau_lambda_mean), and adds it to the CSDA mean loss.
+ * Thin absorbers: the Landau distribution has no mean, the physical (Vavilov)
+ * one does, because a single collision transfers at most E_max.  The sampler
+ * therefore draws from the Landau truncated at u_max = 1 − s_cut, with the cut
+ * placed so that the truncated mean equals the exact Vavilov mean λ̄(κ, β²)
+ * (osh_physics_strag_landau_dlambda_trunc).  This reproduces both the mean loss
+ * and the position of the loss peak; 1 − u_max ≈ C·κ·e^{β²}, C ≈ 0.97–1.0.
  *
  * Pure function of u: no RNG, no state (RNG draw stays in the caller).
  *
@@ -32,28 +36,41 @@ extern "C" {
 #endif
 
 /**
- * @brief Universal Landau variable λ(u).
+ * @brief Universal Landau variable λ(u), untruncated.
  *
  * @param[in] u  Uniform deviate in (0, 1); clamped to the fitted range
- *               [OSH_LAN_UMIN, OSH_LAN_UMAX].
+ *               [OSH_LAN_UMIN, 1 − OSH_LAN_SMIN] = [1e-9, 1 − 1e-10].  The
+ *               upper tail is fitted in the form λ = 1/s + P(−ln s), s = 1 − u.
  * @returns λ (dimensionless).
  */
 double osh_physics_strag_landau_lambda(double u);
 
 /**
- * @brief Mean ⟨λ⟩ of this sampler over u ∈ (0, 1).
+ * @brief ln(1 − u_max) of the mean-matched Landau truncation.
  *
- * @details The Landau distribution has no finite mean; the sampler's mean is
- * finite only because u is clamped to [OSH_LAN_UMIN, OSH_LAN_UMAX], and it does
- * not depend on κ or β².  Subtracting it keeps the Landau branch mean-preserving,
- * but it differs from the Vavilov λ̄(κ, β²) that the physical distribution would
- * have, so the sampled loss peak is shifted by (λ̄ − ⟨λ⟩)·ξ.  Integrated (to
- * quadrature precision) from the shipped coefficients by
- * tools/vavilov_fit/emit_landau.py.
+ * @details The cut u_max solves (1/u_max)·∫_0^{u_max} λ(u) du = λ̄ for this
+ * evaluator; −ln(1 − u_max) = λ̄ + Q(λ̄) with Q tabulated by
+ * tools/vavilov_fit/emit_landau.py (Q → 0.42278 for large λ̄).  λ̄ is held to the
+ * tabulated range [OSH_LAN_Q_LB_LO, OSH_LAN_Q_LB_HI] = [1, 20].
  *
- * @returns ⟨λ⟩ (dimensionless).
+ * @param[in] lambda_bar Target mean λ̄.
+ * @returns ln(1 − u_max) (negative).
  */
-double osh_physics_strag_landau_lambda_mean(void);
+double osh_physics_strag_landau_cut_log_s(double lambda_bar);
+
+/**
+ * @brief Mean-preserving truncated-Landau fluctuation λ − λ̄.
+ *
+ * @details Draws λ = λ_Landau(u·u_max(λ̄)) and returns λ − λ̄.  Its mean over
+ * u ∈ (0, 1) is zero to ~1e-8 for λ̄ in [1, 20] (κ ≳ 2e-9); outside that range
+ * λ̄ is held to the nearest end, which keeps the mean zero.  The caller forms
+ * ΔE = ξ·(λ − λ̄) and adds it to the CSDA mean loss.
+ *
+ * @param[in] lambda_bar Vavilov mean λ̄(κ, β²) = γ_E − 1 − β² − ln κ.
+ * @param[in] u          Uniform deviate in [0, 1).
+ * @returns λ − λ̄ (dimensionless).
+ */
+double osh_physics_strag_landau_dlambda_trunc(double lambda_bar, double u);
 
 #ifdef __cplusplus
 }

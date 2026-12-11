@@ -13,9 +13,10 @@
  * the per-model samplers, mirroring the multiple-scattering module split
  * (osh_physics_scat.h → highland/moliere):
  *
- *   - Gaussian (Bohr), κ ≳ 10      → osh_physics_strag_gauss.h
- *   - Vavilov, 0.01 ≤ κ < 10       → osh_physics_strag_vavilov.h
- *   - Landau, κ < 0.01             → osh_physics_strag_landau.h
+ *   - Gaussian (Bohr), κ ≥ 10           → osh_physics_strag_gauss.h
+ *   - Vavilov, 2e-3 ≤ κ < 10            → osh_physics_strag_vavilov.h
+ *   - Vavilov/Landau blend, 1e-3 ≤ κ < 2e-3
+ *   - truncated Landau, κ < 1e-3        → osh_physics_strag_landau.h
  *
  * The per-model λ-samplers are pure functions of (κ, β², u) with no RNG or
  * mutable state, so the RNG draw lives in the caller/dispatcher and a batched
@@ -33,12 +34,20 @@ extern "C" {
 #endif
 
 /* Regime boundaries in the Vavilov parameter κ = ξ/E_max (STRAGG 2 auto-dispatch):
- * κ ≥ GAUSS → thick absorber, Bohr Gaussian; κ < LANDAU → thin absorber, Landau;
- * in between, Vavilov.  Matches the GEANT3 GFLUCT thresholds. */
+ * κ ≥ GAUSS → thick absorber, Bohr Gaussian (the GEANT3 GFLUCT threshold);
+ * κ < LANDAU → thin absorber, mean-matched truncated Landau; in between, the
+ * fitted exact Vavilov.  LANDAU sits a decade below the conventional 0.01:
+ * there the Vavilov distribution still differs from any Landau form by
+ * O(κ·e^{β²}) in u (~1e-2 at κ = 0.01), while the truncated-Landau error falls
+ * to ≲ 3e-3 at 1e-3 and keeps falling ∝ κ (docs/physics/energy-straggling.md).
+ * Over [LANDAU, BLEND] the two quantile functions are blended linearly in ln κ,
+ * so the sampled distribution is continuous in κ. */
 #define OSH_STRAG_KAPPA_GAUSS 10.0
-#define OSH_STRAG_KAPPA_LANDAU 0.01
-/* ln(OSH_STRAG_KAPPA_LANDAU), so the dispatcher can compare against ln κ without a log call. */
-#define OSH_STRAG_LOG_KAPPA_LANDAU (-4.6051701859880909)
+#define OSH_STRAG_KAPPA_LANDAU 1.0e-3
+#define OSH_STRAG_KAPPA_BLEND 2.0e-3
+/* ln of the two lower boundaries, so the dispatcher compares against ln κ without a log call. */
+#define OSH_STRAG_LOG_KAPPA_LANDAU (-6.9077552789821368)
+#define OSH_STRAG_LOG_KAPPA_BLEND (-6.2146080984221914)
 
 /** Energy-loss straggling model; integer values mirror enum
  *  osh_transport_straggling_mode. */
@@ -125,17 +134,18 @@ double osh_physics_strag_lambda_bar_log(double log_kappa, double beta2);
 /**
  * @brief Centred reduced fluctuation λ − ⟨λ⟩ for one STRAGG 2 step.
  *
- * @details Selects the λ-sampler by κ — Vavilov for κ ≥ OSH_STRAG_KAPPA_LANDAU,
- * universal Landau below — and subtracts that sampler's own mean ⟨λ⟩ over
- * u ∈ (0, 1), so the caller forms ΔE = ξ·(λ − ⟨λ⟩) and the CSDA mean loss is
- * preserved on every branch to ~1e-7·ξ (#344): ⟨λ⟩ is integrated in double
- * precision, while the Vavilov runtime transform uses logf/log1pf.  The
- * transport's clamp of the exit energy to [cutoff, E₀] can still shift the
- * mean for steps whose draws it clips.  ⟨λ⟩ is not the analytic λ̄ of
- * @ref osh_physics_strag_lambda_bar: the samplers clamp u (and the Landau mean is
- * infinite), so subtracting λ̄ biased the mean loss by up to ~2.7ξ below κ = 0.01.
- * In the Landau branch the price is a loss peak shifted by (λ̄ − ⟨λ⟩_Landau)·ξ
- * (−1.74ξ at κ = 0.0099, β² = 0.06).
+ * @details Selects the λ-sampler by κ and centres it on its own mean, so the
+ * caller forms ΔE = ξ·(λ − ⟨λ⟩) and the CSDA mean loss is preserved (#344):
+ * - κ ≥ OSH_STRAG_KAPPA_BLEND: Vavilov; ⟨λ⟩ is that sampler's mean over
+ *   u ∈ (0, 1), which the generator constrains to equal λ̄ (~1e-7·ξ residual
+ *   from the runtime single-precision logf);
+ * - κ < OSH_STRAG_KAPPA_LANDAU: Landau truncated where its mean equals the
+ *   Vavilov λ̄ (osh_physics_strag_landau_dlambda_trunc), so ⟨λ⟩ = λ̄ and the
+ *   loss peak sits where the Vavilov distribution puts it;
+ * - in between: w·(Vavilov) + (1 − w)·(Landau) at the same u, w linear in ln κ;
+ *   both terms have zero mean and are increasing in u, so the blend is too.
+ * The transport's clamp of the exit energy to [cutoff, E₀] can still shift the
+ * mean for steps whose draws it clips.
  * The Gaussian regime
  * (κ ≥ OSH_STRAG_KAPPA_GAUSS) is not handled here; it needs an RNG Gaussian draw
  * and stays with the caller.

@@ -39,9 +39,10 @@ extern "C" {
  *
  * @details
  * Returns σ = sqrt(C_bohr × z_eff² × z_over_a × thickness_gcm2) · γ ·
- * sqrt(1 − β²/2) [MeV].  The caller draws ΔE_strag ~ N(0, σ) and adds it to the
- * CSDA mean energy loss for the step, then clamps the exit energy to
- * [E_cutoff, E_entry].
+ * sqrt(1 − β²/2) [MeV].  The caller draws the step's energy loss around the
+ * CSDA mean loss ΔE with this width: from N(ΔE, σ²) when ΔE/σ is large, and from
+ * the mean-preserving zero-truncated form otherwise (see
+ * osh_physics_strag_gauss_trunc_shift()).
  *
  * @param[in] z_eff           Effective projectile charge (dimensionless).
  * @param[in] z_over_a        Effective Z/A of the target [mol/g].
@@ -51,6 +52,45 @@ extern "C" {
  * @returns σ [MeV], always ≥ 0.
  */
 double osh_physics_strag_sigma(double z_eff, double z_over_a, double thickness_gcm2, double beta2);
+
+/**
+ * Above this a = ΔE/σ the plain Gaussian N(ΔE, σ²) is used: its mass below zero
+ * loss, Φ(−a) ≈ 3e-7, is negligible.
+ */
+#define OSH_STRAG_GAUSS_TRUNC_A_HI 5.0
+
+/**
+ * Below this a = ΔE/σ the zero-truncated Gaussian is replaced by its a → 0 limit,
+ * the exponential distribution with mean ΔE (relative shape error ~a²/2).
+ */
+#define OSH_STRAG_GAUSS_TRUNC_A_LO 0.05
+
+/**
+ * @brief Untruncated mean, in units of σ, of the mean-preserving zero-truncated
+ *        Gaussian energy-loss draw.
+ *
+ * @details
+ * A Gaussian loss draw N(ΔE, σ²) that falls below zero would be an energy gain.
+ * Clamping such draws to zero loss biases the mean loss upward by
+ * σ·φ(a) − ΔE·Φ(−a), a = ΔE/σ (+8 % at a = 1; #345).  Instead the loss is drawn
+ * from N(μ, σ²) truncated to [0, ∞), with μ = m·σ chosen so that the truncated
+ * mean is exactly ΔE:
+ *
+ *   m + φ(m)/Φ(m) = a.
+ *
+ * The mean is preserved; the shape changes: the mode moves to max(μ, 0) and the
+ * variance is smaller than σ² (it tends to ΔE², the exponential limit, as
+ * a → 0).  m(a) is read from a generated table (cubic Hermite in a,
+ * tools/vavilov_fit/emit_gauss_shift.py), relative error of the resulting mean
+ * ≲ 1e-7.
+ *
+ * @param[in] a ΔE/σ, in [OSH_STRAG_GAUSS_TRUNC_A_LO, OSH_STRAG_GAUSS_TRUNC_A_HI].
+ *              Larger values return @p a (no shift needed); smaller positive values
+ *              return the asymptote −1/a + 2a.
+ *
+ * @returns m = μ/σ, negative for a ≲ 0.8.
+ */
+double osh_physics_strag_gauss_trunc_shift(double a);
 
 #ifdef __cplusplus
 }

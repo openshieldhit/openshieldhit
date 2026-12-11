@@ -22,6 +22,7 @@
 #include "physics/nuclear/osh_nuclear_handler.h"
 #include "physics/nuclear/osh_nuclear_tripathi.h"
 #include "random/osh_rng.h"
+#include "random/osh_rng_gauss_trunc.h"
 #include "scoring/runtime/osh_scoring_point.h"
 #include "scoring/runtime/osh_scoring_step.h"
 #include "transport/osh_fragment_pool.h"
@@ -908,8 +909,45 @@ static enum osh_status ion_step_hinge_and_scatter(struct ion_step_ctx *ctx,
 /* ---- Phase 4: exit energy + straggling ----------------------------------- */
 
 /**
+ * Gaussian (Bohr) straggling fluctuation of the exit energy for a step whose
+ * CSDA mean loss is mean_loss, Bohr width sigma.  Returns δ, with the sampled
+ * loss = mean_loss − δ ≥ 0 and ⟨loss⟩ = mean_loss (#345):
+ *
+ *   a = mean_loss/σ > A_HI:   loss ~ N(mean_loss, σ²) (mass below 0 ≈ 3e-7);
+ *   A_LO ≤ a ≤ A_HI:          loss ~ N(μ, σ²) truncated to [0, ∞), μ shifted so
+ *                             the truncated mean is mean_loss, one uniform, by
+ *                             inversion (osh_physics_strag_gauss_trunc_shift);
+ *   0 < a < A_LO:             loss ~ exponential with mean mean_loss, the a → 0
+ *                             limit of the truncated form;
+ *   otherwise:                no fluctuation.
+ *
+ * A plain draw clamped at zero loss would instead bias the mean loss upward by
+ * σ·φ(a) − mean_loss·Φ(−a).
+ */
+static double gauss_strag_delta(double mean_loss, double sigma, struct osh_rng *rng) {
+    struct osh_gauss_trunc tg; /* zero-truncated loss distribution, units of MeV */
+    double a;                  /* mean loss in units of σ                          */
+    double loss;               /* sampled energy loss [MeV]                        */
+
+    if (!(sigma > 0.0) || !(mean_loss > 0.0))
+        return 0.0;
+    a = mean_loss / sigma;
+    if (a > OSH_STRAG_GAUSS_TRUNC_A_HI)
+        return osh_rng_gauss(rng, 0.0, sigma);
+    if (a < OSH_STRAG_GAUSS_TRUNC_A_LO) {
+        loss = -mean_loss * log1p(-osh_rng_double(rng));
+    } else {
+        if (osh_gauss_trunc_prepare(&tg, osh_physics_strag_gauss_trunc_shift(a) * sigma, sigma, 0.0, HUGE_VAL)
+            != OSH_OK)
+            return 0.0;
+        loss = osh_rng_gauss_trunc(&tg, rng);
+    }
+    return mean_loss - loss;
+}
+
+/**
  * Compute the exit energy from the CSDA residual range for the actual
- * (possibly hinge-clipped) step length.  Apply Bohr Gaussian straggling.
+ * (possibly hinge-clipped) step length.  Apply energy straggling.
  * For boundary-limited steps, also apply end-of-step Highland/Molière MCS
  * using the post-straggling mid-step kinematics.
  */
@@ -922,6 +960,7 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
     double e_mid;          /* total kinetic energy at the step mid-point [MeV]        */
     double z_eff;          /* effective projectile charge at e_mid                    */
     double sigma_strag;    /* Bohr Gaussian straggling width σ [MeV]                  */
+    double mean_loss;      /* CSDA mean energy loss of the step [MeV]                 */
     double v_in[3];        /* incident direction (for the boundary end-of-step MCS)   */
     double delta;          /* energy fluctuation added to the exit energy [MeV]       */
     double beta2;          /* projectile β² at the step mid-point                     */
@@ -958,9 +997,11 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
     }
 
     /* Energy straggling.
-     * STRAGG 1 (Gaussian): always Bohr Gaussian.
+     * STRAGG 1 (Gaussian): always Bohr Gaussian, kept at non-negative loss with
+     *                      its mean preserved (gauss_strag_delta, #345).
      * STRAGG 2 (Vavilov):  auto-dispatch by κ = ξ/E_max — Gaussian (κ ≥ 10),
-     *                      Vavilov (0.01 ≤ κ < 10), or Landau (κ < 0.01), with
+     *                      Vavilov (1e-3 ≤ κ < 10, blended into the truncated
+     *                      Landau over [1e-3, 2e-3)), or Landau (κ < 1e-3), with
      *                      ΔE_loss = ξ·(λ − ⟨λ⟩) from the sampled reduced variable
      *                      (see osh_physics_strag_dlambda_log). */
     if (ctx->enable_straggling) {
@@ -968,6 +1009,7 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
         z_eff = osh_physics_bethe_z_eff(e_mid / ctx->a_proj, (double) ctx->part->z, ctx->a_proj, ctx->mat_z_mean);
         gamma = 1.0 + e_mid / ctx->proj_mass_mev;
         beta2 = 1.0 - 1.0 / (gamma * gamma);
+        mean_loss = ctx->e0 - ctx->exit_energy;
 
         if (ctx->straggling_mode == OSH_TRANSPORT_STRAGGLING_VAVILOV) {
             xi = osh_physics_strag_xi(z_eff, ctx->mat_z_over_a, ctx->ds_gcm2, beta2);
@@ -975,7 +1017,7 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
             kappa = osh_physics_strag_kappa(xi, e_max);
             if (kappa >= OSH_STRAG_KAPPA_GAUSS || kappa <= 0.0) {
                 sigma_strag = osh_physics_strag_sigma(z_eff, ctx->mat_z_over_a, ctx->ds_gcm2, beta2);
-                delta = (sigma_strag > 0.0) ? osh_rng_gauss(rng, 0.0, sigma_strag) : 0.0;
+                delta = gauss_strag_delta(mean_loss, sigma_strag, rng);
             } else {
                 log_kappa = log(kappa);
                 u = osh_rng_double(rng);
@@ -984,7 +1026,7 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
             }
         } else {
             sigma_strag = osh_physics_strag_sigma(z_eff, ctx->mat_z_over_a, ctx->ds_gcm2, beta2);
-            delta = (sigma_strag > 0.0) ? osh_rng_gauss(rng, 0.0, sigma_strag) : 0.0;
+            delta = gauss_strag_delta(mean_loss, sigma_strag, rng);
         }
 
         ctx->exit_energy += delta;

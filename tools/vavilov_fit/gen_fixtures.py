@@ -6,17 +6,18 @@ the published 1957 definition) and are OpenShieldHIT-specific, reproducible from
 these scripts.  The runtime C evaluators are validated against these tables.
 """
 
+import argparse
 import os
 from multiprocessing import Pool
 
 import numpy as np
-from vavilov_exact import ppf
+from vavilov_exact import ppf, ppf_table
 
 OUT = os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "vavilov")
 
-# Vavilov regime κ ∈ [0.01, 10]; vavinv's valid random range is u ≤ ~0.995, so
-# the fixture stops at 0.995 (the far tail is out of the sampler's range and
-# κ < 0.01 is handled by the Landau sampler).
+# Main fixture (vavilov_ppf.csv): κ ∈ [0.01, 10], u ∈ [1e-3, 0.995], from the
+# Fourier route (`ppf_table`) — independent of the saddle-point route that
+# generates the fit cache, so it cross-checks the fit and the reference at once.
 # 16 log-spaced κ plus points inside the former κ-band gaps (0.072, 0.1) and
 # (0.72, 1.0) of the pre-#343 fit, where λ did not depend on κ; they stay as
 # between-node checks for any future band layout.
@@ -30,9 +31,42 @@ U = np.concatenate([
 NREF = 6000  # dense-core exact grid (see gen_reference.py)
 
 
+# Extension fixture (vavilov_ppf_ext.csv): the rest of the fitted domain —
+# κ down to 1e-3 and u out to 1e-6 from either end — from the saddle-point route
+# (`ppf`), with the exact local slope dλ/du so the C test can bound the CDF
+# error |Δu| ≈ |Δλ| / (dλ/du) where |Δλ| itself is not meaningful (far tails).
+KAPPA_EXT = np.array([1.2e-3, 3.0e-3, 6.5e-3, 0.03, 0.4, 7.0])
+BETA2_EXT = np.array([0.08, 0.5, 0.95])
+U_EXT = np.array([2e-6, 1e-5, 1e-4, 1e-3, 0.02, 0.2, 0.5, 0.8, 0.98, 0.999, 1 - 1e-4, 1 - 1e-5, 1 - 2e-6])
+
+
 def _ppf_cell(args):
     ka, be = args
-    return ppf(U, ka, be, n=NREF)
+    return ppf_table(U, ka, be, n=NREF)
+
+
+def _ppf_ext_cell(args):
+    """λ and dλ/du (central difference, step 1e-3 of the nearer tail mass)."""
+    ka, be = args
+    h = 1e-3 * np.minimum(U_EXT, 1.0 - U_EXT)
+    lam = ppf(U_EXT, ka, be)
+    slope = (ppf(U_EXT + h, ka, be) - ppf(U_EXT - h, ka, be)) / (2.0 * h)
+    return lam, slope
+
+
+def main_ext():
+    os.makedirs(OUT, exist_ok=True)
+    tasks = [(float(ka), float(be)) for ka in KAPPA_EXT for be in BETA2_EXT]
+    with Pool(os.cpu_count()) as pool:
+        rows = pool.map(_ppf_ext_cell, tasks, chunksize=1)
+    path = os.path.join(OUT, "vavilov_ppf_ext.csv")
+    with open(path, "w") as fh:
+        fh.write("# Exact Vavilov inverse CDF lambda(u; kappa, beta2) and slope dlambda/du,\n")
+        fh.write("# kappa < 0.01 and both tails; saddle-point route, tools/vavilov_fit/gen_fixtures.py.\n")
+        fh.write("# columns: kappa beta2 u lambda dlambda_du\n")
+        for (kappa, beta2), (lam, sl) in zip(tasks, rows):
+            fh.writelines(f"{kappa:.6e} {beta2:.6e} {u:.17e} {lv:.12e} {sv:.6e}\n" for u, lv, sv in zip(U_EXT, lam, sl))
+    print(f"wrote {path}: {len(tasks) * U_EXT.size} rows")
 
 
 def main():
@@ -51,4 +85,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", choices=["main", "ext"], help="write only one of the two fixtures")
+    a = ap.parse_args()
+    if a.only != "ext":
+        main()
+    if a.only != "main":
+        main_ext()

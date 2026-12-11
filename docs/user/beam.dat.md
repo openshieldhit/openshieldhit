@@ -277,10 +277,14 @@ Energy straggling model.
 | 3 | Urbán (reserved; not yet implemented) |
 
 Mode 2 auto-selects the correct regime per step from the Vavilov parameter
-`κ = ξ / E_max`: Gaussian for thick absorbers (κ ≥ 10), Vavilov (0.01 ≤ κ < 10),
-or Landau for thin absorbers (κ < 0.01).  It converges to Gaussian for thick
-steps, so mode 2 is the safe default.  Gaussian (mode 1) is faster and
-acceptable when the absorber is thick compared to the particle range.
+`κ = ξ / E_max`: Gaussian for thick absorbers (κ ≥ 10), Vavilov
+(2·10⁻³ ≤ κ < 10), or a truncated Landau for thin absorbers (κ < 10⁻³), with a
+smooth blend between the last two.  Every branch samples a zero-mean
+fluctuation around the mean (CSDA) energy loss.  It converges to Gaussian for thick steps, so mode 2 is the safe
+default.  Gaussian (mode 1) is faster and acceptable when the absorber is thick
+compared to the particle range; it too keeps the mean loss when the step is so
+thin that the Gaussian would reach negative losses.  Details and accuracy:
+[Energy straggling](../physics/energy-straggling.md).
 
 ### MSCAT
 

@@ -15,11 +15,23 @@ Density via the Fourier (imaginary-axis Bromwich) form:
 
 The Vavilov λ has closed-form mean = γ_E − 1 − β² − ln κ and var = (1 − β²/2)/κ,
 used here to self-validate the integrator.
+
+The reference inverse CDF (`ppf`) uses a second, independent route: Laplace
+inversion of φ(s)/s along a vertical line through the real saddle point s₀ of
+log φ(s) + λs.  φ is entire, so the line may cross the real axis anywhere; at
+the saddle the integrand stops oscillating.  A line with Re s > 0 gives F(λ),
+one with Re s < 0 gives 1 − F(λ) (the pole of 1/s at s = 0 contributes the 1),
+so both tails keep full relative precision.  This reaches u → 1 (λ beyond the
+one-collision edge 1/κ) and κ → 0, where the imaginary-axis quadrature above
+fails (it needs y up to ~80/κ with phase growing like y·ln(y/κ)).  The two
+routes agree to ≲1e-6 in u over κ ∈ [0.01, 1], u ∈ [0.001, 0.995], and F
+tends to the Landau (DENLAN) CDF linearly in κ as κ → 0.
 """
 
 import numpy as np
 from scipy.integrate import cumulative_trapezoid, quad
-from scipy.special import sici
+from scipy.optimize import brentq
+from scipy.special import exp1, sici
 
 EULER = 0.5772156649015329
 
@@ -107,11 +119,135 @@ def cdf_table(kappa, beta2, n=3000):
     return lam, cdf
 
 
-def ppf(u, kappa, beta2, n=3000):
-    """Inverse CDF λ(u) by monotone interpolation of the tabulated CDF."""
+def ppf_table(u, kappa, beta2, n=3000):
+    """Inverse CDF λ(u) by monotone interpolation of the tabulated Fourier CDF.
+
+    Kept as the independent cross-check of `ppf`; valid for κ ≳ 0.01 and
+    u ≤ 0.995 only."""
     lam, cdf = cdf_table(kappa, beta2, n)
     cdf_u, idx = np.unique(cdf, return_index=True)
     return np.interp(u, cdf_u, lam[idx])
+
+
+# ---- Saddle-point Laplace inversion (reference CDF / inverse CDF) ----------
+
+
+def _ein1(z):
+    """Ein'(z) = (1 − e^{−z})/z, with the series near 0 (cancellation)."""
+    if abs(z) < 1e-3:
+        return 1.0 - z / 2.0 + z * z / 6.0 - z * z * z / 24.0
+    return -np.expm1(-z) / z
+
+
+def _ein2(z):
+    """Ein''(z) = (e^{−z}(z + 1) − 1)/z², with the series near 0."""
+    if abs(z) < 1e-3:
+        return -0.5 + z / 3.0 - z * z / 8.0
+    return (np.exp(-z) * (z + 1.0) - 1.0) / (z * z)
+
+
+def log_phi(s, kappa, beta2):
+    """log φ(s), φ(s) = E[exp(−s·λ)] the Vavilov Laplace transform, complex s.
+
+    Ein(z) = E₁(z) + ln z + γ_E is entire; evaluated with complex arithmetic the
+    ±iπ branch terms of E₁ and ln cancel on the negative real axis."""
+    z = complex(s) / kappa
+    if z == 0:
+        return complex(0.0)
+    ein = exp1(z) + np.log(z) + EULER
+    return kappa * (1.0 + beta2 * EULER) + s * np.log(kappa) + (s + beta2 * kappa) * (ein - EULER) - kappa * np.exp(-z)
+
+
+def _dlog_phi(s, kappa, beta2):
+    """d/ds log φ for real s (analytic)."""
+    z = s / kappa
+    ein = (exp1(complex(z)) + np.log(complex(z)) + EULER).real if z != 0 else 0.0
+    return np.log(kappa) + ein - EULER + (s + beta2 * kappa) * _ein1(z) / kappa + np.exp(-z)
+
+
+def _d2log_phi(s, kappa, beta2):
+    """d²/ds² log φ for real s (analytic; positive: log φ is convex)."""
+    z = s / kappa
+    return 2.0 * _ein1(z) / kappa + (s + beta2 * kappa) * _ein2(z) / (kappa * kappa) - np.exp(-z) / kappa
+
+
+def _saddle(lam, kappa, beta2):
+    """Real s₀ minimising log φ(s) + λs; bounded below so e^{−s/κ} stays finite."""
+    f = lambda s: _dlog_phi(s, kappa, beta2) + lam  # noqa: E731
+    smin = -600.0 * kappa
+    lo, hi = -kappa, kappa
+    while f(lo) > 0.0 and lo > smin:
+        lo = max(2.0 * lo, smin)
+    while f(hi) < 0.0:
+        hi *= 2.0
+    if f(lo) > 0.0:
+        return smin
+    return brentq(f, lo, hi, xtol=1e-15 * kappa, rtol=1e-14)
+
+
+def _line_integral(f, width):
+    """∫₀^∞ f(y) dy in growing chunks until three successive chunks add less
+    than 1e-14 of the total (far from the saddle the integrand decays only
+    algebraically, so a fixed cut-off is not safe)."""
+    total, a, h, quiet = 0.0, 0.0, 2.0 * width, 0
+    while quiet < 3 and a < 1e9 * width:
+        part, _ = quad(f, a, a + h, limit=200, epsabs=0.0, epsrel=1e-12)
+        total += part
+        quiet = quiet + 1 if abs(part) <= 1e-14 * max(abs(total), 1e-300) else 0
+        a += h
+        h *= 1.6
+    return total
+
+
+def cdf_sf(lam, kappa, beta2):
+    """(F(λ), 1 − F(λ)) of the Vavilov distribution, each with full relative
+    precision where it is small, by saddle-point Laplace inversion."""
+    s0 = _saddle(lam, kappa, beta2)
+    g0 = (log_phi(s0, kappa, beta2) + lam * s0).real
+    width = 1.0 / np.sqrt(max(_d2log_phi(s0, kappa, beta2), 1e-300))
+    # Keep the line about half a saddle width away from the pole at s = 0.  When
+    # the saddle sits closer than that (λ near the mean), move it to the right:
+    # for Re s < 0 the transform grows like κ·exp(|s|/κ) (hard collisions near
+    # E_max), so a shift to the left by a width ≫ κ overflows the integrand.
+    c = s0 if abs(s0) > 0.5 * width else 0.5 * width
+
+    def integrand(y):
+        s = c + 1j * y
+        return (np.exp(log_phi(s, kappa, beta2) + lam * s - g0) / s).real
+
+    val = _line_integral(integrand, width) * np.exp(g0) / np.pi
+    if c > 0.0:
+        return val, 1.0 - val
+    return 1.0 + val, -val
+
+
+def ppf(u, kappa, beta2, n=None):
+    """Reference inverse CDF λ(u; κ, β²) by root-finding on `cdf_sf`.
+
+    Below the median the root is taken on log F, above it on log(1 − F), so u
+    close to 0 or 1 (down to ~1e-12 from either end) keeps its relative
+    precision.  `n` is accepted for call compatibility with `ppf_table` and
+    ignored.  Vectorised over u."""
+    u = np.atleast_1d(np.asarray(u, dtype=float))
+    mean = EULER - 1.0 - beta2 - np.log(kappa)
+    sd = np.sqrt((1.0 - 0.5 * beta2) / kappa)
+    out = np.empty_like(u)
+    for i, ui in enumerate(u):
+        if ui < 0.5:
+            g = lambda x, ui=ui: np.log(max(cdf_sf(x, kappa, beta2)[0], 1e-300)) - np.log(ui)  # noqa: E731
+        else:
+            g = lambda x, ui=ui: np.log(1.0 - ui) - np.log(max(cdf_sf(x, kappa, beta2)[1], 1e-300))  # noqa: E731
+        lo, hi = mean - 2.0, mean + 2.0
+        step = max(1.0, sd)
+        while g(lo) > 0.0:
+            lo -= step
+            step *= 2.0
+        step = max(1.0, sd)
+        while g(hi) < 0.0:
+            hi += step
+            step *= 2.0
+        out[i] = brentq(g, lo, hi, xtol=1e-12, rtol=1e-12)
+    return out if out.size > 1 else out[0]
 
 
 def _selftest():
@@ -134,6 +270,17 @@ def _selftest():
     print(f"\ncorner ppf(u=0.001, kappa=0.01, beta2=0.5) = {corner:.4f}  (expect ~ -2.64)")
     assert abs(corner - (-2.644)) < 0.05, f"corner regression: {corner:.4f}"
     print("corner OK")
+
+    # Cross-check of the two independent routes: saddle-point CDF at the
+    # Fourier-table quantiles.
+    print(f"\n{'kappa':>6} | max |F_saddle(lam_table(u)) - u| over u in [0.001, 0.995]")
+    for kappa in (1.0, 0.1, 0.01):
+        uu = np.array([0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.995])
+        lam_t = ppf_table(uu, kappa, 0.5, 6000)
+        du = max(abs(cdf_sf(x, kappa, 0.5)[0] - ui) for x, ui in zip(lam_t, uu))
+        print(f"{kappa:6.2f} | {du:.1e}")
+        assert du < 5e-6, f"saddle vs Fourier mismatch at kappa={kappa}: {du:.1e}"
+    print("routes agree")
 
 
 if __name__ == "__main__":

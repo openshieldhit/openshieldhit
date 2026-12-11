@@ -16,24 +16,33 @@ import numpy as np
 
 HERE = os.path.dirname(__file__)
 NKA = 4  # Chebyshev order in kappa (T0..T3), variable = normalised ln κ
-NBE = 3  # Chebyshev order in beta  (T0..T2)
+NBE = 4  # Chebyshev order in beta  (T0..T3)
 NT = NKA * NBE
 
 
 def cheb(kn, bn):
     tk = [1.0, kn, 2 * kn * kn - 1, (4 * kn * kn - 3) * kn]
-    tb = [1.0, bn, 2 * bn * bn - 1]
+    tb = [1.0, bn, 2 * bn * bn - 1, (4 * bn * bn - 3) * bn]
     return np.array([tk[i] * tb[j] for i in range(NKA) for j in range(NBE)])
 
 
 def xform(u, kind):
-    return {
-        "nlog": -np.log(u),
-        "u": u,
-        "1mu": 1.0 - u,
-        "inv1mu": 1.0 / (1.0 - u),
-        "nlog1mu": -np.log1p(-u),  # Linearises the Vavilov high-loss tail.
-    }[kind]
+    """Per-u-band abscissa x'(u); ids in emit_coeffs.KIND_ID."""
+    if kind == "nlog":
+        return -np.log(u)
+    if kind == "u":
+        return u
+    if kind == "1mu":
+        return 1.0 - u
+    if kind == "inv1mu":
+        return 1.0 / (1.0 - u)
+    if kind == "nlog1mu":
+        return -np.log1p(-u)  # Linearises the Vavilov high-loss tail.
+    if kind == "lnnlog":
+        return np.log(-np.log(u))  # Low-loss tail: λ ≈ −ln(−ln u) + const.
+    if kind == "sqrtnlog":
+        return np.sqrt(-np.log(u))  # Low-loss side: Gaussian-like quantile ∝ √(−ln u).
+    raise ValueError(kind)
 
 
 def _norm_lnk(k, klo, khi):
@@ -151,7 +160,27 @@ def kbands_shared(nk, nbands):
     return bands
 
 
-def fit_uband_continuous(cache, u_lo, u_hi, kind, kbands, blo, bhi, mdeg):
+def band_edge_values(coef, x_edge):
+    """g[b, :] = Σ_k coef[b, k, :] · x_edge^k: the (κ̂, β̂) basis coefficients of λ
+    at a u-band edge, x_edge being that edge's normalised abscissa in the band."""
+    pw = x_edge ** np.arange(coef.shape[1])
+    return np.einsum("bkt,k->bt", coef, pw)
+
+
+def lambda_bar_projection(kbands, K, blo, bhi):
+    """λ̄ = γ_E − 1 − β² − ln κ on the basis T_i(κ̂)·T_j(β̂) of each κ-band —
+    exact, since ln κ and β² are linear in the normalised abscissae."""
+    g = 0.5772156649015329
+    out = np.zeros((len(kbands), NT))
+    for b, ki in enumerate(kbands):
+        lo, hi = np.log(K[ki[0]]), np.log(K[ki[-1]])
+        out[b, 0] = g - 1.0 - 0.5 * (lo + hi) - 0.5 * (blo + bhi)  # T_0 T_0
+        out[b, 1 * NBE + 0] = -0.5 * (hi - lo)  # T_1(κ̂) T_0
+        out[b, 0 * NBE + 1] = -0.5 * (bhi - blo)  # T_0 T_1(β̂)
+    return out
+
+
+def fit_uband_continuous(cache, u_lo, u_hi, kind, kbands, blo, bhi, mdeg, pin=None, xrange=None, wpow=0.0, mean_con=None):
     """Least-squares polynomial fit of one u-band over all κ-bands jointly, with
     λ continuous across every shared κ-band edge.
 
@@ -167,6 +196,17 @@ def fit_uband_continuous(cache, u_lo, u_hi, kind, kbands, blo, bhi, mdeg):
     the null space of the constraint matrix.  The sampler mean and the centred
     coefficients are linear in c, so they inherit the continuity.
 
+    ``pin = g[nb, NT]`` additionally fixes λ at this band's lower u edge to the
+    previous band's λ there (``band_edge_values``), for every κ and β², which
+    makes λ continuous across the u-band edge as well.  ``xrange = (x_lo, x_hi)``
+    sets the transformed-u range explicitly (the band edges), instead of taking
+    it from the cache nodes inside the band.  ``wpow`` weights each residual by
+    f^wpow, f = du/dλ the exact density at the node (from the tabulated λ(u)):
+    wpow = 1 minimises the CDF error du ≈ f·|Δλ| rather than |Δλ|.
+    ``mean_con = (m, target[nb, NT])`` imposes Σ_k c_b[k, :]·m[k] = target[b, :]:
+    with m this band's u-moments, it fixes the band's contribution to the
+    sampler mean for every κ and β².
+
     Returns (coef[nb, mdeg+1, NT], xmid, xhalf, maxdev at the fit nodes,
     constraint residual)."""
     from scipy.linalg import null_space
@@ -176,12 +216,13 @@ def fit_uband_continuous(cache, u_lo, u_hi, kind, kbands, blo, bhi, mdeg):
     npb = (mdeg + 1) * NT  # coefficients per κ-band
     ui = np.where((U >= u_lo - 1e-12) & (U <= u_hi + 1e-12))[0]
     xall = xform(U[ui], kind)
-    xmid = 0.5 * (xall.min() + xall.max())
-    xhalf = 0.5 * (xall.max() - xall.min()) or 1.0
+    xa, xb = xrange if xrange is not None else (xall.min(), xall.max())
+    xmid = 0.5 * (xa + xb)
+    xhalf = 0.5 * abs(xb - xa) or 1.0
     xn = (xall - xmid) / xhalf
     xpow = np.stack([xn**k for k in range(mdeg + 1)], axis=1)  # [n_u, mdeg+1]
 
-    rows, rhs = [], []
+    rows, rhs, wts = [], [], []
     for b, ki in enumerate(kbands):
         klo, khi = K[ki[0]], K[ki[-1]]
         for i in ki:
@@ -192,8 +233,11 @@ def fit_uband_continuous(cache, u_lo, u_hi, kind, kbands, blo, bhi, mdeg):
                 blk[:, b * npb : (b + 1) * npb] = (xpow[:, :, None] * t[None, None, :]).reshape(ui.size, npb)
                 rows.append(blk)
                 rhs.append(LAM[i, j, ui])
+                wts.append((1.0 / np.gradient(LAM[i, j], U)[ui]) ** wpow)
     A = np.concatenate(rows)
     y = np.concatenate(rhs)
+    w = np.concatenate(wts)
+    w = w / w.mean()
 
     C = []
     for b in range(nb - 1):
@@ -204,14 +248,34 @@ def fit_uband_continuous(cache, u_lo, u_hi, kind, kbands, blo, bhi, mdeg):
                     r[b * npb + k * NT + i * NBE + j] = 1.0
                     r[(b + 1) * npb + k * NT + i * NBE + j] = -((-1.0) ** i)
                 C.append(r)
+    d = [0.0] * len(C)
+    if pin is not None:
+        xe = (xform(np.array([u_lo]), kind)[0] - xmid) / xhalf
+        pw = xe ** np.arange(mdeg + 1)
+        for b in range(nb):
+            for t in range(NT):
+                r = np.zeros(nb * npb)
+                r[b * npb + np.arange(mdeg + 1) * NT + t] = pw
+                C.append(r)
+                d.append(pin[b, t])
+    if mean_con is not None:
+        m, target = mean_con
+        for b in range(nb):
+            for t in range(NT):
+                r = np.zeros(nb * npb)
+                r[b * npb + np.arange(mdeg + 1) * NT + t] = m[: mdeg + 1]
+                C.append(r)
+                d.append(target[b, t])
     C = np.array(C)
+    d = np.array(d)
     if C.size:
         N = null_space(C)
-        z, *_ = np.linalg.lstsq(A @ N, y, rcond=None)
-        c = N @ z
-        cres = float(np.max(np.abs(C @ c)))
+        cp = np.linalg.lstsq(C, d, rcond=None)[0]
+        z, *_ = np.linalg.lstsq((A @ N) * w[:, None], (y - A @ cp) * w, rcond=None)
+        c = cp + N @ z
+        cres = float(np.max(np.abs(C @ c - d)))
     else:
-        c, *_ = np.linalg.lstsq(A, y, rcond=None)
+        c, *_ = np.linalg.lstsq(A * w[:, None], y * w, rcond=None)
         cres = 0.0
     md = float(np.max(np.abs(A @ c - y)))
     return c.reshape(nb, mdeg + 1, NT), xmid, xhalf, md, cres

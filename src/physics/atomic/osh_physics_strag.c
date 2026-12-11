@@ -69,10 +69,18 @@ double osh_physics_strag_lambda_bar_log(double log_kappa, double beta2) {
 }
 
 double osh_physics_strag_dlambda_log(double log_kappa, double beta2, double u) {
-    if (log_kappa >= OSH_STRAG_LOG_KAPPA_LANDAU) {
+    double dl_lan; /* truncated-Landau fluctuation λ − λ̄            */
+    double w;      /* Vavilov weight in the blend band, linear in ln κ */
+
+    if (log_kappa >= OSH_STRAG_LOG_KAPPA_BLEND) {
         return osh_physics_strag_vavilov_dlambda_log(log_kappa, beta2, u);
     }
-    /* Landau has no finite mean: subtract the clamped sampler's own mean, not the
-     * Vavilov λ̄ (#344).  Mean-preserving, but the loss peak shifts by (λ̄ − ⟨λ⟩)·ξ. */
-    return osh_physics_strag_landau_lambda(u) - osh_physics_strag_landau_lambda_mean();
+    /* Landau truncated where its mean reaches the Vavilov λ̄: mean-preserving,
+     * with the loss peak in place. */
+    dl_lan = osh_physics_strag_landau_dlambda_trunc(osh_physics_strag_lambda_bar_log(log_kappa, beta2), u);
+    if (log_kappa < OSH_STRAG_LOG_KAPPA_LANDAU) {
+        return dl_lan;
+    }
+    w = (log_kappa - OSH_STRAG_LOG_KAPPA_LANDAU) / (OSH_STRAG_LOG_KAPPA_BLEND - OSH_STRAG_LOG_KAPPA_LANDAU);
+    return w * osh_physics_strag_vavilov_dlambda_log(log_kappa, beta2, u) + (1.0 - w) * dl_lan;
 }

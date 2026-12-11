@@ -46,18 +46,37 @@
       Vavilov / Landau <0.01) wired into ion step.  Validated vs SH12A: distal
       80–20% fluence falloff width 0.4522 vs 0.4533 cm (0.2%); DLET at matched
       fluence within ~2%.  STRAGG 0/1 byte-identical.  No GEANT3/Thomsen numbers.
-- [x] STRAGG 2 mean preservation ([#344]) — Landau and Vavilov subtract their
-      sampler means ⟨λ⟩, integrated in double precision by `tools/vavilov_fit`.
-      The Vavilov runtime's single-precision transform leaves a residual of about
-      10⁻⁷ ξ before exit-energy clipping. Subtracting the analytic λ̄ previously
-      biased the Landau branch (κ < 0.01) by up to +2.7 ξ.
-      Stopgap: the Landau loss peak is shifted by (λ̄ − ⟨λ⟩_Landau)·ξ (−1.7 ξ at
-      κ = 0.0099); to be replaced by a κ-truncated Landau (u → u·u_max(κ, β²)).
-- [x] Vavilov κ-band gaps ([#343]) — λ was independent of κ for κ ∈ (0.072,
-      0.1) and (0.72, 1.0) (centring offset |⟨λ⟩ − λ̄| ≈ 0.34 there).  Now five
-      κ-bands share their boundary nodes and are fitted jointly with exact
-      continuity constraints; worst fixture |Δλ| 0.20 → 0.13 (gap κ included),
-      unit tests for continuity at every band edge.
+- [x] STRAGG 2 mean preservation ([#344]) — every branch is centred on its own
+      sampler mean, so the CSDA mean loss is preserved.  Subtracting the analytic
+      λ̄ previously biased the Landau branch by up to +2.7 ξ.
+- [x] Vavilov κ-band gaps ([#343]) — κ-bands share their boundary nodes and are
+      fitted jointly with exact continuity constraints.
+- [x] Straggling settled ([#345], branch `straggling-settle`; physics reference
+      `docs/physics/energy-straggling.md`, reproduction `tools/vavilov_fit/validate.py`):
+      - STRAGG 1: zero-truncated Gaussian with a mean-preserving shift when
+        ΔE/σ ≤ 5, exponential limit below ΔE/σ = 0.05 (a clamped Gaussian
+        overstated the mean loss by 26 % in a 5 µm water layer at 50 MeV).
+      - Exact reference by saddle-point Laplace inversion: any κ, both tails.
+      - Vavilov fit over κ ∈ [1e-3, 10], u ∈ [1e-6, 1 − 1e-6]: CDF error
+        ≤ 1.0e-4 for κ ≥ 2e-3, rms |Δλ| 1.2e-3 off the fit nodes, continuous
+        in κ and u, sampler mean = λ̄ to 1e-10 (a fit constraint), same speed
+        as before (35.5 vs 35.4 ns, ratio 1.003).
+      - Thin absorbers (κ < 1e-3): Landau truncated where its mean equals the
+        Vavilov λ̄ (no loss-peak shift), blended into the Vavilov fit over
+        κ ∈ [1e-3, 2e-3].  The Landau/Vavilov switch moved from 0.01 to 1e-3:
+        between them no Landau form is within du ~ 1e-2 of the exact Vavilov.
+        Remaining limit: du up to 3e-3 at κ ≈ 1e-3 and β² → 1, falling ∝ κ.
+      - Gaussian switch at κ = 10 unchanged: du ≈ 1e-2 step there.
+- [ ] Range/energy round trip in boundary-limited steps ([#348]): the forward range lookup
+      interpolates R linearly in ln E, `energy_from_residual_range` interpolates E
+      linearly in R, so E → R → E overstates the exit energy by up to
+      E·(r − 1)²/8 (≈ 2.9 keV at 50 MeV on the 500-node grid), whatever the step
+      length.  For a 5 µm water layer that is up to ~45 % of the CSDA loss.
+      With STRAGG 2 the understated ΔE also lets the exit-energy clamp at E₀
+      clip low-loss draws: in the test medium of
+      `test_osh_transport_straggling_mean.c`, 2 µm water at 50 MeV gets
+      ΔE = 0.45 keV (analytic 2.53 keV) and STRAGG 2 averages 0.79 keV (+74 %).
+      Once fixed, add a κ < 2e-3 layer to that test.
 - [ ] Profile STRAGG 2 Vavilov overhead on the straggling benchmark ([#211]); current
       20k-history timing is still ~2x faster than SH12A, but OSH's relative
       STRAGG 2 cost over STRAGG 0 is larger.  Check
@@ -185,4 +204,6 @@ Positioning in `osh_sim` (manual / current design):
 [#211]: https://github.com/openshieldhit/openshieldhit/issues/211
 [#343]: https://github.com/openshieldhit/openshieldhit/issues/343
 [#344]: https://github.com/openshieldhit/openshieldhit/issues/344
+[#345]: https://github.com/openshieldhit/openshieldhit/issues/345
+[#348]: https://github.com/openshieldhit/openshieldhit/issues/348
 [#230]: https://github.com/openshieldhit/openshieldhit/issues/230

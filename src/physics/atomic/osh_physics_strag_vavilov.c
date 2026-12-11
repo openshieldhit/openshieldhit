@@ -5,6 +5,11 @@
 
 #include "physics/atomic/osh_physics_strag_vavilov_coeffs.h"
 
+/* _vav_basis spells out T_0..T_3 in both ln κ and β². */
+#if OSH_VAV_NKA != 4 || OSH_VAV_NBE != 4
+#error "osh_physics_strag_vavilov.c expects a generated header with NKA = NBE = 4"
+#endif
+
 static inline int _vav_basis(double log_kappa, double beta2, double t[OSH_VAV_NT]);
 static inline double _vav_dlambda(int b, double const t[OSH_VAV_NT], double u);
 static inline double _vav_mean(int b, double const t[OSH_VAV_NT]);
@@ -44,12 +49,13 @@ double osh_physics_strag_vavilov_dlambda_log(double log_kappa, double beta2, dou
     return _vav_dlambda(b, t, u);
 }
 
-/* Per-u-band transform x'(u); ids match emit_coeffs.py (0=-log u, 1=u, 2=-log(1-u)).
+/* Per-u-band transform x'(u); ids match emit_coeffs.py (0=-log u, 1=u, 2=-log(1-u),
+ * 3=log(-log u), 4=sqrt(-log u); 3 and 4 serve the low-loss side).
  *
- * logf/log1pf (single precision) are used deliberately, not log/log1p: the result
+ * logf (single precision) is used deliberately, not log: the result
  * only feeds the band-normalised abscissa xn (~[-1,1]) of a fit whose own residual
- * is ~1e-3..0.2 lambda, so logf's ~1e-7 relative error is ~5 orders of magnitude
- * below the fit error — invisible in the output, but logf is markedly cheaper than
+ * is ~1e-3 rms in lambda (CDF error ≤ 1e-4), so logf's ~1e-7 relative error is
+ * orders of magnitude below the fit error — invisible in the output, but logf is markedly cheaper than
  * log, and this evaluator sits in the per-step transport hot path.  Everything else
  * stays double; only the transcendental is single precision. */
 static double _vav_xform(double u, int kind) {
@@ -58,8 +64,14 @@ static double _vav_xform(double u, int kind) {
         return -logf((float) u);
     case 1:
         return u;
+    case 3:
+        return logf(-logf((float) u));
+    case 4:
+        return sqrt(-(double) logf((float) u));
     default:
-        return -log1pf(-(float) u);
+        /* 1 − u in double first: casting u to float would leave 1 − u with only
+         * ~6e-8 absolute resolution, i.e. 6 % at the u = 1 − 1e-6 tail edge. */
+        return -logf((float) (1.0 - u));
     }
 }
 
@@ -78,6 +90,7 @@ static double _vav_xform(double u, int kind) {
  */
 static inline int _vav_basis(double log_kappa, double beta2, double t[OSH_VAV_NT]) {
     int b;                  /* selected κ-band index (0..NKB-1)                    */
+    double pos;             /* ln κ in band widths from the low fitted edge        */
     int i;                  /* κ Chebyshev order index (0..NKA-1)                  */
     int j;                  /* β Chebyshev order index (0..NBE-1)                  */
     double kn;              /* κ mapped to [-1,1]: normalised ln κ within the band */
@@ -85,13 +98,18 @@ static inline int _vav_basis(double log_kappa, double beta2, double t[OSH_VAV_NT
     double tk[OSH_VAV_NKA]; /* Chebyshev polynomials T_i(kn), i = 0..NKA-1         */
     double tb[OSH_VAV_NBE]; /* Chebyshev polynomials T_j(bn), j = 0..NBE-1         */
 
-    /* κ-band dispatch (last band catches all remaining κ).  Adjacent bands share
-     * their edge (khlog[b] == klog[b+1]) and are fitted with λ continuous there,
-     * so it does not matter which side an edge κ lands on (#343). */
-    for (b = 0; b < OSH_VAV_NKB - 1; ++b) {
-        if (log_kappa < osh_vav_khlog[b]) {
-            break;
-        }
+    /* κ-band dispatch: the bands are uniform in ln κ, so the index is computed.
+     * Out-of-domain κ goes to the nearest end band (and is clamped below); NaN
+     * (κ < 0) fails the first comparison and lands in band 0.  Adjacent bands
+     * share their edge and are fitted with λ continuous there, so it does not
+     * matter which side an edge κ lands on (#343). */
+    pos = (log_kappa - OSH_VAV_KLOG0) * OSH_VAV_KBAND_INV;
+    if (!(pos > 0.0)) {
+        b = 0;
+    } else if (pos >= (double) (OSH_VAV_NKB - 1)) {
+        b = OSH_VAV_NKB - 1;
+    } else {
+        b = (int) pos;
     }
     /* Normalised ln-kappa within the band.  ln(klo), ln(khi) and 1/(ln-span) are
      * precomputed constants in the header, so callers that also need λ̄ can share
@@ -105,7 +123,7 @@ static inline int _vav_basis(double log_kappa, double beta2, double t[OSH_VAV_NT
         kn = -1.0;
     }
     /* Clamp the Chebyshev abscissa to [-1,1]: a no-op for in-band κ, but for any
-     * out-of-domain κ (the transport dispatcher only calls this for κ∈[0.01,10),
+     * out-of-domain κ (the transport dispatcher only calls this for κ∈[1e-3,10),
      * but keep the evaluator self-safe) it evaluates at the nearest fitted band
      * edge instead of extrapolating the polynomial. */
     kn = fmax(-1.0, fmin(1.0, kn));
@@ -123,6 +141,7 @@ static inline int _vav_basis(double log_kappa, double beta2, double t[OSH_VAV_NT
     tb[0] = 1.0;
     tb[1] = bn;
     tb[2] = 2.0 * bn * bn - 1.0;
+    tb[3] = (4.0 * bn * bn - 3.0) * bn;
     for (i = 0; i < OSH_VAV_NKA; ++i) {
         for (j = 0; j < OSH_VAV_NBE; ++j) {
             t[(i * OSH_VAV_NBE) + j] = tk[i] * tb[j];
@@ -161,13 +180,14 @@ static inline double _vav_dlambda(int b, double const t[OSH_VAV_NT], double u) {
         u = OSH_VAV_UMAX;
     }
 
-    /* u-band dispatch. */
-    for (ub = 0; ub < OSH_VAV_NUB - 1; ++ub) {
-        if (u <= osh_vav_uhi[ub]) {
-            break;
-        }
+    /* u-band dispatch: table lookup on the bin of u, then step up past any edge
+     * inside the bin (only in the top bin).  λ is continuous at every u-band
+     * edge, so an edge value may go to either side. */
+    ub = osh_vav_ubin[(int) (u * OSH_VAV_NUBIN)];
+    while (ub < OSH_VAV_NUB - 1 && u > osh_vav_uhi[ub]) {
+        ++ub;
     }
-    xn = (_vav_xform(u, osh_vav_ukind[ub]) - osh_vav_umid[ub]) / osh_vav_uhalf[ub];
+    xn = (_vav_xform(u, osh_vav_ukind[ub]) - osh_vav_umid[ub]) * osh_vav_uhalf_inv[ub];
 
     /* λ − ⟨λ⟩ = Horner in xn over powers 0..udeg; a_k = Σ_i t[i]·c[k][i]. */
     creg = &osh_vav_coef_c[(((size_t) b * OSH_VAV_NUB) + ub) * OSH_VAV_MAXP * OSH_VAV_NT];
