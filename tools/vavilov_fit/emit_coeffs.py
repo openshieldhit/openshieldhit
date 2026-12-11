@@ -14,14 +14,17 @@ reference.
 import os
 
 import numpy as np
-from fit_vavilov import NBE, NKA, NT, clamped_u_moments, fit_region, kbands_by_index
+from fit_vavilov import NBE, NKA, NT, clamped_u_moments, fit_uband_continuous, kbands_shared
 
 HERE = os.path.dirname(__file__)
 HDR = os.path.join(HERE, "..", "..", "src", "physics", "atomic", "osh_physics_strag_vavilov_coeffs.h")
 
 BLO, BHI = 0.05, 0.99
-# Wide κ-bands keep the κ-fit overdetermined and avoid between-node oscillation in the small-κ tail.
-NKB = 3
+# κ-bands share their boundary nodes and are fitted jointly with λ continuous
+# across each shared edge (#343).  Five bands over the 22 cache nodes (5–6 nodes
+# each) keep every band's κ-fit overdetermined for NKA = 4; with continuity
+# imposed, three bands cost too much accuracy (worst fixture |Δλ| 0.33 vs 0.13).
+NKB = 5
 KIND_ID = {"nlog": 0, "u": 1, "nlog1mu": 2}
 UBANDS = [(0.05, "nlog", 6), (0.60, "u", 5), (0.95, "nlog1mu", 6), (0.9951, "nlog1mu", 6)]
 UMAX = 0.995  # runtime u clamp (upper); the lower clamp is the cache's U.min()
@@ -35,30 +38,28 @@ def fmt(x):
 def main():
     cache = np.load(os.path.join(HERE, "ref_cache.npz"))
     K, U = cache["kappa"], cache["u"]
-    kbands = kbands_by_index(K.size, NKB, overlap=0)
-
-    # dispatch boundaries: geometric midpoint between adjacent bands' edge nodes
-    kdisp_hi, klo, khi = [], [], []
-    for b, ki in enumerate(kbands):
-        klo.append(float(K[ki[0]]))
-        khi.append(float(K[ki[-1]]))
-        if b < NKB - 1:
-            kdisp_hi.append(float(np.sqrt(K[ki[-1]] * K[kbands[b + 1][0]])))
-    kdisp_hi.append(1.0e30)  # last band catches up to κ=10
+    kbands = kbands_shared(K.size, NKB)
+    klo = [float(K[ki[0]]) for ki in kbands]
+    khi = [float(K[ki[-1]]) for ki in kbands]
+    # Same ln-edges the C evaluator dispatches on (osh_vav_klog / osh_vav_khlog).
+    klog = [float(np.log(v)) for v in klo]
+    khlog = [float(np.log(v)) for v in khi]
+    kspan_inv = [1.0 / (kh - kl) for kl, kh in zip(klog, khlog)]
 
     ulo = U.min()
     coef = np.zeros((NKB, len(UBANDS), MAXP, NT))
     umid = np.zeros(len(UBANDS))
     uhalf = np.zeros(len(UBANDS))
     worst = 0.0
-    for b, ki in enumerate(kbands):
-        lo = ulo
-        for ub, (uhi, kind, mdeg) in enumerate(UBANDS):
-            ac, _, md, xm, xh = fit_region(cache, lo, uhi, kind, ki, BLO, BHI, mdeg, 0)
-            coef[b, ub, : mdeg + 1, :] = ac
-            umid[ub], uhalf[ub] = xm, xh
-            worst = max(worst, md)
-            lo = uhi
+    lo = ulo
+    for ub, (uhi, kind, mdeg) in enumerate(UBANDS):
+        ac, xm, xh, md, cres = fit_uband_continuous(cache, lo, uhi, kind, kbands, BLO, BHI, mdeg)
+        assert cres < 1e-10, f"continuity constraint not met in u-band {ub}: {cres:.2e}"
+        coef[:, ub, : mdeg + 1, :] = ac
+        umid[ub], uhalf[ub] = xm, xh
+        worst = max(worst, md)
+        lo = uhi
+    print(f"kappa-band edges: {[round(v, 4) for v in klo] + [round(khi[-1], 4)]}")
     print(f"worst maxdev(lambda) at fit nodes = {worst:.3e}")
 
     # Sampler mean over u ~ U(0, 1), per κ-band, as a projection onto the same
@@ -82,27 +83,47 @@ def main():
 
     # Independent validation on the fixture grid (κ, β² nodes disjoint from the
     # cache) — this catches between-node oscillation that node-only checks miss.
+    # _eval mirrors osh_physics_strag_vavilov.c step by step: the same κ-band
+    # dispatch on ln κ < khlog[b], the same clamps of u, κ̂ and β̂, the same
+    # u-band dispatch.  (The C transform uses logf; that differs by ~1e-7.)
     def _xf(u, k):
         return -np.log(u) if k == 0 else (u if k == 1 else -np.log1p(-u))
 
-    def _eval(ka, be, uu):
+    def _eval(ka, be, uu, cf=coef):
         uu = min(max(uu, ulo), UMAX)
+        lk = np.log(ka)
         bb = 0
-        while bb < NKB - 1 and ka >= kdisp_hi[bb]:
+        while bb < NKB - 1 and not lk < khlog[bb]:
             bb += 1
-        kn = (2 * np.log(ka) - np.log(klo[bb]) - np.log(khi[bb])) / (np.log(khi[bb]) - np.log(klo[bb]))
+        kn = min(1.0, max(-1.0, (2 * lk - klog[bb] - khlog[bb]) * kspan_inv[bb]))
         vb = 0
         while vb < len(UBANDS) - 1 and uu > uhi[vb]:
             vb += 1
         xn = (_xf(uu, ukind[vb]) - umid[vb]) / uhalf[vb]
-        bn = (2 * be - BLO - BHI) / (BHI - BLO)
+        bn = min(1.0, max(-1.0, (2 * be - BLO - BHI) / (BHI - BLO)))
         tk = [1, kn, 2 * kn * kn - 1, (4 * kn * kn - 3) * kn]
         tb = [1, bn, 2 * bn * bn - 1]
         t = [tk[i] * tb[j] for i in range(NKA) for j in range(NBE)]
         lam = 0.0
         for k in range(udeg[vb], -1, -1):
-            lam = lam * xn + sum(t[i] * coef[bb, vb, k, i] for i in range(NT))
+            lam = lam * xn + sum(t[i] * cf[bb, vb, k, i] for i in range(NT))
         return lam
+
+    # Continuity across each shared κ-band edge, evaluated through the dispatch
+    # (κ just below vs just above the edge) over u and β².  Exact by construction
+    # up to coefficient round-off; the C unit test repeats this on the header.
+    jump = 0.0
+    for b in range(NKB - 1):
+        ke = khi[b]
+        for be in np.linspace(BLO, BHI, 7):
+            for uu in np.concatenate([
+                np.geomspace(ulo, 0.05, 8),
+                np.linspace(0.06, 0.94, 23),
+                1 - np.geomspace(5e-3, 0.05, 6),
+            ]):
+                jump = max(jump, abs(_eval(ke * (1 + 1e-9), be, uu) - _eval(ke * (1 - 1e-9), be, uu)))
+    print(f"continuity: worst |lambda jump| across kappa-band edges = {jump:.3e}")
+    assert jump < 1e-6, f"kappa-band edges not continuous: {jump:.3e}"
 
     fx = os.path.join(HERE, "..", "..", "tests", "fixtures", "vavilov", "vavilov_ppf.csv")
     fdev = 0.0
@@ -155,13 +176,10 @@ def main():
         def arr(name, vals, typ="double", fmtf=fmt):
             f.write(f"static {typ} const {name}[] = {{{', '.join(fmtf(v) for v in vals)}}};\n")
 
-        arr("osh_vav_kdisp_hi", kdisp_hi)
         # Precomputed per-band ln(klo), ln(khi) and 1/(ln(khi)-ln(klo)) so the
         # runtime forms the normalised ln-kappa with ONE log call, not three
-        # logs of band constants on every (hot-path) sample.
-        klog = [float(np.log(v)) for v in klo]
-        khlog = [float(np.log(v)) for v in khi]
-        kspan_inv = [1.0 / (kh - kl) for kl, kh in zip(klog, khlog)]
+        # logs of band constants on every (hot-path) sample.  Adjacent bands
+        # share their edge: khlog[b] == klog[b+1] (#343).
         arr("osh_vav_klog", klog)
         arr("osh_vav_khlog", khlog)
         arr("osh_vav_kspan_inv", kspan_inv)

@@ -17,16 +17,14 @@
 #define OSH_TEST_FIXTURES_DIR "tests/fixtures"
 #endif
 
-/* Max |λ_fit − λ_ref| tolerance.  After the reference-generation fix the fit is
- * accurate to <1e-3 λ where transport operates (κ≳0.1) and to ~0.07 for u≤0.99
- * across the whole grid; the worst ~0.20 is confined to the extreme high-loss
- * tail (u∈(0.99,0.995]) at small κ — a rare×rare, sub-keV region at the edge of
- * the sampler's range that the polynomial+Chebyshev form cannot fit tighter.
- * There OSH is still an order of magnitude closer to the exact Vavilov than the
- * reference libvav (verified: OSH ≤0.2 λ vs libvav 5–19 λ, the latter being
- * outside its own stated validity u≤0.990 for κ<0.04).  0.25 covers the worst
- * with headroom while still guarding against gross coefficient regressions. */
-#define VAV_TOL 0.25
+/* Max |λ_fit − λ_ref| tolerance.  The fit is continuous in κ (#343: five
+ * κ-bands sharing their boundary nodes, fitted jointly with equality
+ * constraints).  The fixture includes κ inside the former band gaps (0.08,
+ * 0.085, 0.8, 0.9).  The worst residual, ~0.13, sits in the extreme high-loss
+ * tail (u ∈ (0.99, 0.995]) at small κ, which the polynomial form cannot fit
+ * tighter; for u ≤ 0.95 it is ~0.013.  0.15 covers the worst with a little
+ * headroom while guarding against coefficient regressions. */
+#define VAV_TOL 0.15
 
 static void test_vavilov_matches_fixture(void) {
     char path[1024];
@@ -106,23 +104,9 @@ static void test_vavilov_log_kappa_matches_kappa(void) {
  * Vavilov mean λ̄ = γ_E − 1 − β² − ln κ; the remaining gap is the clamped
  * high-loss tail (u ≤ OSH_VAV_UMAX), measured at −0.087 near κ = 0.01 and
  * ~1e-3 at large κ.  Tighten MEAN_TOL once the tail reaches u → 1 (step 4).
- *
- * κ between two fitted bands is skipped: there the evaluator clamps to the
- * neighbouring band edge, so ⟨λ⟩ belongs to a different κ (up to 0.33 off; issue
- * #343).  The gaps are read from the generated band edges, so this exclusion
- * disappears by itself once neighbouring bands share their boundary node. */
+ * The scan covers every κ: since #343 no κ lies between two fitted bands (the
+ * gaps put ⟨λ⟩ up to 0.34 off λ̄; see the continuity test below). */
 #define MEAN_TOL 0.1
-
-static int kappa_in_band_gap(double log_kappa) {
-    int b;
-
-    for (b = 0; b < OSH_VAV_NKB - 1; ++b) {
-        if (log_kappa > osh_vav_khlog[b] && log_kappa < osh_vav_klog[b + 1]) {
-            return 1;
-        }
-    }
-    return 0;
-}
 
 static void test_vavilov_mean_near_lambda_bar(void) {
     static double const betas[] = {0.05, 0.2, 0.4, 0.6, 0.8, 0.99}; /* fitted β² range */
@@ -138,9 +122,6 @@ static void test_vavilov_mean_near_lambda_bar(void) {
     n_checked = 0;
     for (ik = 0; ik < n_kappa; ++ik) {
         log_kappa = log(0.01) + (log(10.0) - log(0.01)) * (double) ik / (double) n_kappa;
-        if (kappa_in_band_gap(log_kappa)) {
-            continue;
-        }
         for (bi = 0u; bi < sizeof(betas) / sizeof(betas[0]); ++bi) {
             dev = osh_physics_strag_vavilov_lambda_mean_log(log_kappa, betas[bi])
                   - osh_physics_strag_lambda_bar_log(log_kappa, betas[bi]);
@@ -164,6 +145,55 @@ static void test_vavilov_mean_near_lambda_bar(void) {
     ASSERT_TRUE(worst <= MEAN_TOL);
 }
 
+/* λ is continuous in κ across every κ-band edge (#343).  Before the fix the
+ * bands did not share nodes: κ between two bands was clamped to the next band's
+ * edge, so λ was flat in κ there and jumped at the lower end.  Compare κ just
+ * below and just above each internal edge over u and β² (including β² outside
+ * the fitted range, where the β̂ clamp applies on both sides alike). */
+#define EDGE_REL 1.0e-6
+#define EDGE_TOL 1.0e-3
+
+static void test_vavilov_continuous_across_kappa_bands(void) {
+    static double const betas[] = {0.01, 0.05, 0.3, 0.6, 0.99, 0.999};
+    int const n_u = 400; /* u grid over (0, 1), both clamped ends included */
+    int b;
+    int iu;
+    size_t bi;
+    double log_edge;
+    double u;
+    double below;
+    double above;
+    double jump;
+    double worst;
+
+    worst = 0.0;
+    for (b = 0; b < OSH_VAV_NKB - 1; ++b) {
+        /* Adjacent bands share their edge node. */
+        ASSERT_TRUE(osh_vav_khlog[b] == osh_vav_klog[b + 1]);
+        log_edge = osh_vav_khlog[b];
+        for (bi = 0u; bi < sizeof(betas) / sizeof(betas[0]); ++bi) {
+            for (iu = 0; iu < n_u; ++iu) {
+                u = ((double) iu + 0.5) / (double) n_u;
+                below = osh_physics_strag_vavilov_lambda_log(log_edge + log1p(-EDGE_REL), betas[bi], u);
+                above = osh_physics_strag_vavilov_lambda_log(log_edge + log1p(EDGE_REL), betas[bi], u);
+                jump = fabs(above - below);
+                ASSERT_TRUE(isfinite(jump));
+                if (jump > worst) {
+                    worst = jump;
+                }
+                /* The centred hot-path value must be continuous too. */
+                jump = fabs(osh_physics_strag_vavilov_dlambda_log(log_edge + log1p(EDGE_REL), betas[bi], u)
+                            - osh_physics_strag_vavilov_dlambda_log(log_edge + log1p(-EDGE_REL), betas[bi], u));
+                if (jump > worst) {
+                    worst = jump;
+                }
+            }
+        }
+    }
+    printf("vavilov_continuous_across_kappa_bands: worst jump = %.3e\n", worst);
+    ASSERT_TRUE(worst < EDGE_TOL);
+}
+
 static int run_named_test(char const *name) {
     if (strcmp(name, "vavilov_matches_fixture") == 0) {
         test_vavilov_matches_fixture();
@@ -175,6 +205,10 @@ static int run_named_test(char const *name) {
     }
     if (strcmp(name, "vavilov_log_kappa_matches_kappa") == 0) {
         test_vavilov_log_kappa_matches_kappa();
+        return 0;
+    }
+    if (strcmp(name, "vavilov_continuous_across_kappa_bands") == 0) {
+        test_vavilov_continuous_across_kappa_bands();
         return 0;
     }
     if (strcmp(name, "vavilov_mean_near_lambda_bar") == 0) {
@@ -191,6 +225,7 @@ int main(int argc, char *argv[]) {
     test_vavilov_matches_fixture();
     test_vavilov_monotone_in_u();
     test_vavilov_log_kappa_matches_kappa();
+    test_vavilov_continuous_across_kappa_bands();
     test_vavilov_mean_near_lambda_bar();
     printf("All osh_physics_strag_vavilov tests passed.\n");
     return 0;

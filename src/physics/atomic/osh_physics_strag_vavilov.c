@@ -85,7 +85,9 @@ static inline int _vav_basis(double log_kappa, double beta2, double t[OSH_VAV_NT
     double tk[OSH_VAV_NKA]; /* Chebyshev polynomials T_i(kn), i = 0..NKA-1         */
     double tb[OSH_VAV_NBE]; /* Chebyshev polynomials T_j(bn), j = 0..NBE-1         */
 
-    /* κ-band dispatch (last band catches all remaining κ). */
+    /* κ-band dispatch (last band catches all remaining κ).  Adjacent bands share
+     * their edge (khlog[b] == klog[b+1]) and are fitted with λ continuous there,
+     * so it does not matter which side an edge κ lands on (#343). */
     for (b = 0; b < OSH_VAV_NKB - 1; ++b) {
         if (log_kappa < osh_vav_khlog[b]) {
             break;
