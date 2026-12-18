@@ -1,0 +1,14 @@
+# Beam for the upstream-MCPL check (#357): case 14's beam with straggling,
+# multiple scattering and nuclear reactions on, so the MCPL file holds
+# scattered directions, several PDG codes and secondaries (userflags > 0).
+RNDSEED       89736501       # Random seed
+PRIMARY       1     1        # Proton
+TMAX0         150.0   0.0    # Incident energy (MeV/nucl)
+BEAMSIGMA     0.0   0.0      # Pencil beam
+BEAMPOS       0.0   0.0  -5.00
+NSTAT         100    -1      # Overridden by -n in CI
+DELTAE        0.005
+DEMIN         0.025
+STRAGG        2              # Vavilov
+MSCAT         2              # Moliere
+NUCRE         1              # Nuclear reactions on

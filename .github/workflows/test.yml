@@ -158,3 +158,50 @@ jobs:
       # DICOM fixtures are downloaded on demand by the DICOM_FIXTURES setup
       # fixture, same as the main test job.
       run: ctest --test-dir build_asan --output-on-failure
+
+  # Reads an MCPL file written by openshieldhit back with the upstream mcpl
+  # reader (#357). The unit tests use a small reader of their own, which only
+  # shows that our writer and reader agree; this job keeps the files readable
+  # by upstream. mcpl comes from PyPI and is test-only: nothing in the build
+  # links or bundles it. It is not pinned, so a new upstream release that
+  # cannot read our files fails here.
+  mcpl-upstream:
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0  # Full git history needed for version extraction (git describe)
+        lfs: false
+
+    - name: Set up CMake
+      uses: jwlawson/actions-setup-cmake@v2.2.0
+
+    - name: Install upstream mcpl
+      run: |
+        python3 -m venv "$RUNNER_TEMP/mcpl-venv"
+        "$RUNNER_TEMP/mcpl-venv/bin/pip" install mcpl
+        "$RUNNER_TEMP/mcpl-venv/bin/pip" list | grep -i mcpl
+        echo "$RUNNER_TEMP/mcpl-venv/bin" >> "$GITHUB_PATH"
+
+    - name: Configure project
+      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOSH_BUILD_EXAMPLES=OFF
+
+    - name: Build openshieldhit
+      run: cmake --build build --parallel --target openshieldhit
+
+    - name: Write an MCPL file
+      # Case 14's geometry and materials, with the beam and scoring from
+      # tests/mcpl_upstream/ (nuclear reactions on, MCPL dump of the target).
+      run: >
+        ./build/bin/openshieldhit -n 100
+        -b tests/mcpl_upstream/beam.dat
+        -d tests/mcpl_upstream/detect.dat
+        --outdir "$RUNNER_TEMP/mcpl-out"
+        tests/cases/14_minimal_zone
+
+    - name: Check the file with the mcpl Python module
+      run: python tests/mcpl_upstream/check_upstream_mcpl.py "$RUNNER_TEMP/mcpl-out/upstream.mcpl" 100
+
+    - name: Check the file with mcpltool
+      run: mcpltool "$RUNNER_TEMP/mcpl-out/upstream.mcpl"

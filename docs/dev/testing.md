@@ -26,6 +26,25 @@ Run only the end-to-end cases:
 cd build && ctest -L cases --output-on-failure
 ```
 
+## MCPL files and the upstream reader (CI only)
+
+The unit tests read MCPL files back with a small reader of their own, which
+only shows that our writer and reader agree. The `mcpl-upstream` CI job
+(Linux) checks the files against upstream instead: it installs `mcpl` from
+PyPI (test-only, nothing links it), runs `openshieldhit` on
+`tests/cases/14_minimal_zone` with the beam and scoring in
+`tests/mcpl_upstream/`, and reads the result with
+`tests/mcpl_upstream/check_upstream_mcpl.py` and `mcpltool`. To run it
+locally:
+
+```bash
+python3 -m venv /tmp/mcpl-venv && /tmp/mcpl-venv/bin/pip install mcpl
+./build/bin/openshieldhit -n 100 -b tests/mcpl_upstream/beam.dat \
+    -d tests/mcpl_upstream/detect.dat --outdir /tmp/mcpl-out tests/cases/14_minimal_zone
+/tmp/mcpl-venv/bin/python tests/mcpl_upstream/check_upstream_mcpl.py /tmp/mcpl-out/upstream.mcpl 100
+/tmp/mcpl-venv/bin/mcpltool /tmp/mcpl-out/upstream.mcpl
+```
+
 ## DICOM test fixtures (downloaded on demand)
 
 A few tests exercise the DICOM reader against a real CT dataset
