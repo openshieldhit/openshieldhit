@@ -239,21 +239,19 @@ option. Lifting this means teaching the private-set path to carry and
 concatenate the buffer — tracked as
 [issue #331](https://github.com/openshieldhit/openshieldhit/issues/331).
 
-**Build switch.** MCPL support is compiled in by default. It is the only part
-of openshieldhit that bundles third-party code — the MCPL project's own core,
-under the Apache-2.0 licence (see `THIRD_PARTY_NOTICES.md`) — so it can be
-switched off with `cmake -DOSH_ENABLE_MCPL=OFF`, which also drops the zlib
-dependency that core pulls in. A `detect.dat` asking for MCPL is then rejected
-when the scoring setup is compiled, with a message naming the switch, rather
-than failing after the run. Chiefly of interest to anyone who must link
-openshieldhit into a GPLv2-only work, which Apache-2.0 does not permit.
+**File format.** openshieldhit writes MCPL format version 3, uncompressed and
+in double precision, with its own writer: no third-party library or zlib is
+needed, and MCPL output is always available. The files are read by the
+upstream MCPL tools (`mcpltool`, the `mcpl` Python package) and by any code
+using the MCPL library, such as Geant4. To compress a file, run plain
+`gzip` on it: MCPL readers open `.mcpl.gz` files directly.
 
-**Citation.** The MCPL authors ask that work using their code cite
+**Citation.** The MCPL format is described in
 T. Kittelmann *et al.*, "Monte Carlo Particle Lists: MCPL", *Comput. Phys.
 Commun.* **218**, 17-42 (2017),
 [doi:10.1016/j.cpc.2017.04.012](https://doi.org/10.1016/j.cpc.2017.04.012).
-Please cite it alongside openshieldhit itself if you publish work that uses
-these files. The reference is also recorded in `CITATION.cff`.
+Please cite it alongside openshieldhit if you publish work that uses these
+files. The reference is also recorded in `CITATION.cff`.
 
 ### Native plot output — `FileFormat SVG`
 

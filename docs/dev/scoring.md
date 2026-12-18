@@ -346,9 +346,9 @@ the whole point energy deposit (equivalent to a unit-length crossing).
     beside (not inside) `acc->data`, since APPEND's cross-run combine rule is
     *concatenation*, not the additive/ratio rules `data`/`data2` exist for. `data`
     stays an unused, always-zero one-element array for this score kind — `postprocess_`
-    is `NULL` (nothing to finalise) and `osh_scoring_save_mcpl_output()` (the only
-    code that ever calls into the vendored MCPL writer, `src/thirdparty/mcpl/`)
-    serialises the buffer to a real `.mcpl` file once, at save time. `mcpl_count` is
+    is `NULL` (nothing to finalise) and `osh_scoring_save_mcpl_output()` (our own
+    MCPL format-3 writer, `src/scoring/save/osh_scoring_save_mcpl.c`) serialises the
+    buffer to a `.mcpl` file once, at save time. `mcpl_count` is
     itself heap-allocated (one `size_t`, not a plain scalar): the serial driver's
     `rt->master_acc` shallow-copies each page's `osh_scoring_accumulator` struct,
     which aliases `data`/`mcpl_records` correctly (both copies hold the same pointer

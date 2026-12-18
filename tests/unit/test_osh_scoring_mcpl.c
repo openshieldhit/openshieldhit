@@ -1,11 +1,11 @@
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "apps/osh/osh_app_osh.h"
 #include "common/osh_step.h"
-#include "mcpl.h"
 #include "openshieldhit/const.h"
 #include "openshieldhit/geometry.h"
 #include "openshieldhit/material.h"
@@ -42,6 +42,148 @@ static void write_temp_file(char *path, size_t path_cap, char const *content) {
     fp = fopen(path, "w");
     ASSERT_TRUE(fp != NULL);
     ASSERT_TRUE(fputs(content, fp) >= 0);
+    ASSERT_TRUE(fclose(fp) == 0);
+}
+
+/* ---- Minimal MCPL format-3 reader for these tests ----------------------------
+ *
+ * Reads exactly what osh_scoring_save_mcpl_output() writes (little-endian,
+ * double precision, per-particle PDG code, weight and userflags, no
+ * polarisation, no blobs) and checks the header flags that say so.  An
+ * independent check against the upstream MCPL reader is done outside the unit
+ * tests (see the PR / docs); this one keeps the unit test free of third-party
+ * code. */
+
+#define TEST_MCPL_MAX_RECORDS 8
+
+struct test_mcpl_particle {
+    double position[3];
+    double direction[3];
+    double ekin;
+    double time;
+    double weight;
+    int32_t pdgcode;
+    uint32_t userflags;
+};
+
+struct test_mcpl_file {
+    uint64_t nparticles;
+    uint32_t ncomments;
+    uint32_t userflags;
+    int32_t universal_pdgcode;
+    uint32_t particle_size;
+    double stat_nstat; /* value of "stat:sum:nstat:", -2 when absent */
+    char srcname[64];
+    size_t nread;
+    struct test_mcpl_particle p[TEST_MCPL_MAX_RECORDS];
+};
+
+static uint64_t test_get_le(FILE *fp, int nbytes) {
+    unsigned char b[8];
+    uint64_t v = 0u;
+    int i;
+
+    ASSERT_TRUE(fread(b, 1u, (size_t) nbytes, fp) == (size_t) nbytes);
+    for (i = nbytes - 1; i >= 0; --i) {
+        v = (v << 8) | b[i];
+    }
+    return v;
+}
+
+static double test_get_f64(FILE *fp) {
+    uint64_t bits = test_get_le(fp, 8);
+    double v;
+
+    memcpy(&v, &bits, sizeof(v));
+    return v;
+}
+
+/* Inverse of the writer's Adaptive Projection Packing. */
+static void test_unpack_direction(double const in[3], double out[3]) {
+    double sign = 1.0;
+
+    if (signbit(in[2])) {
+        sign = -1.0; /* also for E = 0, whose sign bit still carries the direction */
+    }
+
+    if (fabs(in[0]) > 1.0) {
+        out[1] = in[1];
+        out[2] = 1.0 / in[0];
+        out[0] = sign * sqrt(fmax(0.0, 1.0 - (out[1] * out[1] + out[2] * out[2])));
+    } else if (fabs(in[1]) > 1.0) {
+        out[0] = in[0];
+        out[2] = 1.0 / in[1];
+        out[1] = sign * sqrt(fmax(0.0, 1.0 - (out[0] * out[0] + out[2] * out[2])));
+    } else {
+        out[0] = in[0];
+        out[1] = in[1];
+        out[2] = sign * sqrt(fmax(0.0, 1.0 - (out[0] * out[0] + out[1] * out[1])));
+    }
+}
+
+static void test_read_mcpl(char const *path, struct test_mcpl_file *f) {
+    FILE *fp;
+    char magic[8];
+    char comment[256];
+    uint32_t len;
+    uint32_t i;
+    uint64_t k;
+
+    memset(f, 0, sizeof(*f));
+    f->stat_nstat = -2.0;
+    fp = fopen(path, "rb");
+    ASSERT_TRUE(fp != NULL);
+    ASSERT_TRUE(fread(magic, 1u, 8u, fp) == 8u);
+    ASSERT_TRUE(memcmp(magic, "MCPL003L", 8u) == 0);
+    f->nparticles = test_get_le(fp, 8);
+    f->ncomments = (uint32_t) test_get_le(fp, 4);
+    ASSERT_TRUE(test_get_le(fp, 4) == 0u); /* blobs */
+    f->userflags = (uint32_t) test_get_le(fp, 4);
+    ASSERT_TRUE(test_get_le(fp, 4) == 0u); /* polarisation */
+    ASSERT_TRUE(test_get_le(fp, 4) == 0u); /* single precision */
+    f->universal_pdgcode = (int32_t) test_get_le(fp, 4);
+    f->particle_size = (uint32_t) test_get_le(fp, 4);
+    ASSERT_TRUE(test_get_le(fp, 4) == 0u); /* universal weight */
+
+    len = (uint32_t) test_get_le(fp, 4);
+    ASSERT_TRUE(len < sizeof(f->srcname));
+    ASSERT_TRUE(fread(f->srcname, 1u, len, fp) == len);
+    f->srcname[len] = '\0';
+
+    for (i = 0; i < f->ncomments; ++i) {
+        len = (uint32_t) test_get_le(fp, 4);
+        ASSERT_TRUE(len < sizeof(comment));
+        ASSERT_TRUE(fread(comment, 1u, len, fp) == len);
+        comment[len] = '\0';
+        if (strncmp(comment, "stat:sum:nstat:", 15u) == 0) {
+            ASSERT_TRUE(strlen(comment + 15) == 24u); /* fixed-width value field */
+            f->stat_nstat = strtod(comment + 15, NULL);
+        }
+    }
+
+    ASSERT_TRUE(f->particle_size == 72u);
+    for (k = 0; k < f->nparticles; ++k) {
+        struct test_mcpl_particle *p;
+        double packed[3];
+        int c;
+
+        ASSERT_TRUE(k < TEST_MCPL_MAX_RECORDS);
+        p = &f->p[k];
+        for (c = 0; c < 3; ++c) {
+            p->position[c] = test_get_f64(fp);
+        }
+        for (c = 0; c < 3; ++c) {
+            packed[c] = test_get_f64(fp);
+        }
+        test_unpack_direction(packed, p->direction);
+        p->ekin = fabs(packed[2]);
+        p->time = test_get_f64(fp);
+        p->weight = test_get_f64(fp);
+        p->pdgcode = (int32_t) test_get_le(fp, 4);
+        p->userflags = (uint32_t) test_get_le(fp, 4);
+        f->nread++;
+    }
+    ASSERT_TRUE(fgetc(fp) == EOF); /* nothing after the last record */
     ASSERT_TRUE(fclose(fp) == 0);
 }
 
@@ -173,25 +315,21 @@ static void test_score_mcpl_books_records_and_enforces_max_records(void) {
     osh_scoring_workspace_free(ws);
 }
 
-/* End-to-end: compile, score two records, save to a real .mcpl file, then
- * read it back with the vendored MCPL reader (the same core library a
- * consumer such as Geant4's mcpl_open_file()/mcpl_read() would use) and
- * confirm every field round-trips, including the "nstat" header stat and the
- * per-particle userflags generation convention. */
-static void test_save_mcpl_output_round_trips_through_mcpl_reader(void) {
+/* End-to-end: compile, score a record, save to a real .mcpl file, then read it
+ * back and confirm every field round-trips, including the "nstat" header stat
+ * and the per-particle userflags generation convention. */
+static void test_save_mcpl_output_round_trips(void) {
     struct osh_scoring_workspace *ws = NULL;
     struct osh_scoring_runtime rt;
     struct particle part;
     struct step st;
     enum osh_status rc;
-    mcpl_file_t f;
-    mcpl_particle_t const *p;
-    double nstat_stat;
+    struct test_mcpl_file f;
 
     setup_one_zone_mcpl(k_detect, 5u, &ws, &rt);
 
     memset(&part, 0, sizeof(part));
-    part.pdg = -11; /* positron, to also exercise a non-proton PDG code */
+    part.pdg = -11; /* positron, to also exercise a negative PDG code */
     part.mass = 0.510998950;
     part.charge = 1;
 
@@ -204,29 +342,83 @@ static void test_save_mcpl_output_round_trips_through_mcpl_reader(void) {
     rc = osh_scoring_save(ws, &rt, 1000ull);
     ASSERT_TRUE(rc == OSH_OK);
 
-    f = mcpl_open_file("osh_scoring_mcpl_test.mcpl");
-    ASSERT_TRUE(mcpl_hdr_nparticles(f) == 1u);
-    ASSERT_TRUE(mcpl_hdr_has_userflags(f));
-    ASSERT_TRUE(mcpl_hdr_universal_pdgcode(f) == 0); /* per-particle pdgcode, not a universal one */
+    test_read_mcpl("osh_scoring_mcpl_test.mcpl", &f);
+    ASSERT_TRUE(f.nparticles == 1u);
+    ASSERT_TRUE(f.userflags == 1u);
+    ASSERT_TRUE(f.universal_pdgcode == 0); /* per-particle pdgcode, not a universal one */
+    ASSERT_TRUE(strcmp(f.srcname, "openshieldhit") == 0);
+    assert_close(f.stat_nstat, 1000.0);
 
-    nstat_stat = mcpl_hdr_stat_sum(f, "nstat");
-    assert_close(nstat_stat, 1000.0);
+    assert_close(f.p[0].position[0], 1.0);
+    assert_close(f.p[0].position[1], 2.0);
+    assert_close(f.p[0].position[2], 3.0);
+    assert_close(f.p[0].direction[2], 1.0);
+    assert_close(f.p[0].ekin, 42.5);
+    assert_close(f.p[0].time, 0.0);
+    assert_close(f.p[0].weight, 0.75);
+    ASSERT_TRUE(f.p[0].pdgcode == -11);
+    ASSERT_TRUE(f.p[0].userflags == 2u); /* generation, per the header comment */
+    remove("osh_scoring_mcpl_test.mcpl");
 
-    p = mcpl_read(f);
-    ASSERT_TRUE(p != NULL);
-    assert_close(p->position[0], 1.0);
-    assert_close(p->position[1], 2.0);
-    assert_close(p->position[2], 3.0);
-    assert_close(p->direction[2], 1.0);
-    assert_close(p->ekin, 42.5);
-    assert_close(p->weight, 0.75);
-    ASSERT_TRUE(p->pdgcode == -11);
-    ASSERT_TRUE(p->userflags == 2u); /* generation, per the header comment osh_scoring_save_mcpl_output() writes */
+    osh_scoring_runtime_free(&rt);
+    osh_scoring_workspace_free(ws);
+}
 
-    p = mcpl_read(f);
-    ASSERT_TRUE(p == NULL); /* exactly one record was booked */
+/* The direction packing has three branches (x, y or z largest in magnitude)
+ * plus z == 0, where 1/z is stored as infinity.  Every branch must round-trip,
+ * including the sign of the component that is recovered from |u| = 1. */
+static void test_save_mcpl_output_packs_every_direction_branch(void) {
+    static double const dirs[5][3] = {
+        {0.48, 0.36, -0.8}, /* z largest, negative */
+        {-0.8, 0.36, 0.48}, /* x largest, negative */
+        {0.36, 0.8, -0.48}, /* y largest */
+        {0.6, -0.8, 0.0},   /* y largest, z == 0 */
+        {0.0, 0.0, 1.0},    /* along the beam */
+    };
+    static char const detect[] = "Geometry Zone\n"
+                                 "    Name UpstreamPlane\n"
+                                 "    Zone Plane1\n"
+                                 "\n"
+                                 "Output\n"
+                                 "    Filename osh_scoring_mcpl_test\n"
+                                 "    FileFormat MCPL\n"
+                                 "    Geo UpstreamPlane\n"
+                                 "    Quantity MCPL\n"
+                                 "    MaxRecords 5\n";
+    struct osh_scoring_workspace *ws = NULL;
+    struct osh_scoring_runtime rt;
+    struct particle part;
+    struct step st;
+    struct test_mcpl_file f;
+    size_t i;
+    int c;
 
-    mcpl_close_file(f);
+    setup_one_zone_mcpl(detect, 5u, &ws, &rt);
+    memset(&part, 0, sizeof(part));
+    part.pdg = 2112;
+
+    for (i = 0; i < 5u; ++i) {
+        fill_step(&st, 1.0 + (double) i, 1.0, 1u);
+        st.w[0] = dirs[i][0];
+        st.w[1] = dirs[i][1];
+        st.w[2] = dirs[i][2];
+        ASSERT_TRUE(
+            osh_scoring_score_step(
+                &rt, osh_scoring_runtime_master_accumulators(&rt), osh_scoring_runtime_master_scratch(&rt), &part, &st)
+            == OSH_OK);
+    }
+
+    /* The ".mcpl" extension is appended to a bare name. */
+    remove("osh_scoring_mcpl_test.mcpl");
+    ASSERT_TRUE(osh_scoring_save(ws, &rt, 7ull) == OSH_OK);
+    test_read_mcpl("osh_scoring_mcpl_test.mcpl", &f);
+    ASSERT_TRUE(f.nparticles == 5u);
+    for (i = 0; i < 5u; ++i) {
+        for (c = 0; c < 3; ++c) {
+            assert_close(f.p[i].direction[c], dirs[i][c]);
+        }
+        assert_close(f.p[i].ekin, 1.0 + (double) i);
+    }
     remove("osh_scoring_mcpl_test.mcpl");
 
     osh_scoring_runtime_free(&rt);
@@ -386,8 +578,8 @@ static void test_save_mcpl_output_rejects_bad_arguments(void) {
     osh_scoring_workspace_free(ws);
 }
 
-/* mcpl_add_particle() aborts the whole process on a direction vector that is
- * not unit length, so the save layer normalises every record on the way out.
+/* MCPL stores unit directions, so the save layer normalises every record on
+ * the way out.
  * A degenerate (zero) direction cannot be divided back to unit length, and
  * maps to +Z instead.  st->w is always a unit vector in practice, so book a
  * record normally and then zero its direction to reach the fallback. */
@@ -398,8 +590,7 @@ static void test_save_mcpl_output_maps_degenerate_direction_to_z(void) {
     struct step st;
     struct osh_scoring_page_runtime *page;
     enum osh_status rc;
-    mcpl_file_t f;
-    mcpl_particle_t const *p;
+    struct test_mcpl_file f;
 
     setup_one_zone_mcpl(k_detect, 5u, &ws, &rt);
     page = &rt.pages[0];
@@ -425,13 +616,11 @@ static void test_save_mcpl_output_maps_degenerate_direction_to_z(void) {
     rc = osh_scoring_save(ws, &rt, 1ull);
     ASSERT_TRUE(rc == OSH_OK);
 
-    f = mcpl_open_file("osh_scoring_mcpl_test.mcpl");
-    p = mcpl_read(f);
-    ASSERT_TRUE(p != NULL);
-    assert_close(p->direction[0], 0.0);
-    assert_close(p->direction[1], 0.0);
-    assert_close(p->direction[2], 1.0);
-    mcpl_close_file(f);
+    test_read_mcpl("osh_scoring_mcpl_test.mcpl", &f);
+    ASSERT_TRUE(f.nparticles == 1u);
+    assert_close(f.p[0].direction[0], 0.0);
+    assert_close(f.p[0].direction[1], 0.0);
+    assert_close(f.p[0].direction[2], 1.0);
     remove("osh_scoring_mcpl_test.mcpl");
 
     osh_scoring_runtime_free(&rt);
@@ -862,7 +1051,8 @@ static void test_simulation_run_rejects_mcpl_with_score_replicas(void) {
 
 int main(void) {
     test_score_mcpl_books_records_and_enforces_max_records();
-    test_save_mcpl_output_round_trips_through_mcpl_reader();
+    test_save_mcpl_output_round_trips();
+    test_save_mcpl_output_packs_every_direction_branch();
     test_compile_rejects_malformed_mcpl_output();
     test_parse_rejects_malformed_max_records();
     test_save_mcpl_output_rejects_bad_arguments();

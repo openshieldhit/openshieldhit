@@ -25,9 +25,8 @@ abstract: >-
   framework in C.
 license: MIT
 references:
-  # OpenShieldHIT bundles the MCPL core (Apache-2.0) for phase-space I/O; the
-  # MCPL authors ask to be cited when their code is used.  See
-  # THIRD_PARTY_NOTICES.md.  Only relevant to work that uses MCPL input/output.
+  # The MCPL phase-space file format, which OpenShieldHIT writes with its own
+  # implementation.  Only relevant to work that uses MCPL output.
   - type: article
     title: 'Monte Carlo Particle Lists: MCPL'
     authors:
@@ -50,4 +49,3 @@ references:
     year: 2017
     doi: 10.1016/j.cpc.2017.04.012
     url: 'https://github.com/mctools/mcpl'
-    license: Apache-2.0

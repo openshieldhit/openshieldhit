@@ -13,9 +13,9 @@ extern "C" {
  *
  * @details
  * Serialises the page's mcpl_records[0..*mcpl_count) — booked by
- * osh_scoring_estimator_step_mcpl() during transport — into a real .mcpl file
- * via the vendored MCPL writer (src/thirdparty/mcpl). This is the only point
- * anywhere in the MCPL path that calls into the MCPL library: score_step only
+ * osh_scoring_estimator_step_mcpl() during transport — into an MCPL format 3
+ * file, written by openshieldhit's own writer (no third-party library).  The
+ * file name gets a ".mcpl" extension unless it already has one.  score_step only
  * ever touches openshieldhit's own osh_scoring_mcpl_record buffer.
  *
  * The file stores double-precision fields, per-particle userflags carrying the
@@ -28,7 +28,7 @@ extern "C" {
  * Only single-page outputs are supported (osh_scoring_compile() already
  * rejects any other shape for FileFormat MCPL); this returns OSH_ENOTSUP if
  * that invariant is somehow violated, and OSH_ESTATE if the page is not an
- * MCPL page.
+ * MCPL page.  A file that cannot be opened or written returns OSH_EIO.
  *
  * @param[in] ws          Scoring workspace with output metadata and file paths.
  * @param[in] rt          Compiled scoring runtime with the booked records.

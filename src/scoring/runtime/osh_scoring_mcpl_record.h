@@ -13,10 +13,8 @@ extern "C" {
  * @details
  * Filled by @c osh_scoring_estimator_step_mcpl() in openshieldhit's own units —
  * position in cm, energy in MeV — which are already MCPL's units, so
- * @c osh_scoring_save_mcpl_output() converts none of them; it only packs this
- * struct into an @c mcpl_particle_t.  Kept independent of the vendored
- * <mcpl.h> so the hot-path headers never pull in a third-party dependency;
- * only the save layer includes <mcpl.h>.
+ * @c osh_scoring_save_mcpl_output() converts none of them; it only packs the
+ * direction and energy into MCPL's record layout at save time.
  */
 struct osh_scoring_mcpl_record {
     double position[3];  /* [cm] */
