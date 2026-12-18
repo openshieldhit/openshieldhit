@@ -815,7 +815,8 @@ enum osh_status osh_scoring_estimator_step_mcpl(struct osh_scoring_runtime const
     for (i = 0; i < group->npages; ++i) {
         page = &rt->pages[group->first_page + i];
         acc = &acc_set[group->first_page + i];
-        if (!osh_scoring_page_passes_filters(page, part, st)) {
+        /* Filter on the exit energy: that is the state the record carries. */
+        if (!osh_scoring_page_passes_filters_at(page, part, st, st->q[3])) {
             continue;
         }
         for (j = 0; j < ncross; ++j) {

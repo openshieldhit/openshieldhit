@@ -245,29 +245,29 @@ run's *ceiling*, not its expected yield:
 - A time-limited run (`--max-time`) has no primary count to scale from at all,
   so size it from an expected rate measured on a short trial run.
 
-If the buffer does fill, the run aborts with a message naming the output and
+If the buffer does fill, the run stops with a message naming the output and
 the limit:
 
 ```text
-[ERROR] scoring: MCPL output 'dump.mcpl' ran out of records after 10 of MaxRecords 10; raise MaxRecords in detect.dat (72 B per record). No MCPL file is written
+[ERROR] scoring: MCPL output 'dump.mcpl' ran out of records after 10 of MaxRecords 10; raise MaxRecords in detect.dat (72 B per record). The run is aborted without saving, so this output is written only as far as an earlier periodic dump got
 ```
 
-Streaming records straight to the file (MCPL is an append format, so the
-library supports it) would remove both the parameter and the memory scaling;
-it is deferred because the buffer is also what a future parallel/replica worker
-concatenates at merge time — see
-[issue #331](https://github.com/openshieldhit/openshieldhit/issues/331).
+Without periodic dumps (`--dump-every`) no `.mcpl` file is written. With them,
+the file from the last dump before the overflow is left in place: it is a
+complete, valid MCPL file, but it covers only the primaries run up to that dump,
+and its `nstat` says how many.
+
+Writing records to the file during the run, instead of only at save time,
+would remove both the parameter and the memory scaling. That is tracked in
+[issue #353](https://github.com/openshieldhit/openshieldhit/issues/353).
 
 #### If the output file cannot be written
 
-The bundled MCPL writer reports failures by terminating the process rather than
-by returning an error, which is upstream MCPL behaviour and not something
-openshieldhit can intercept without abandoning the library mid-write. The one
-reachable case — an output `Filename` that cannot be opened for writing, or one
-MCPL itself would reject — is therefore checked before the writer is handed the
-file, and ends the run through the normal error path. A failure inside the
-writer after that point (a disk filling up, for instance) still aborts the
-process, losing the other outputs of that save.
+If the `.mcpl` file cannot be created (for example, the directory does not
+exist or is not writable) or a write fails part-way (for example, the disk is
+full), openshieldhit reports the error, removes the incomplete file, still
+writes the run's other outputs, and exits with an error status. A failed save
+never leaves a file whose header promises more records than it holds.
 
 #### A zone is bounded; a crossing surface is not
 

@@ -301,8 +301,8 @@ enum osh_status osh_scoring_save_mcpl_output(struct osh_scoring_workspace const 
         return OSH_ENOMEM;
     }
     fp = fopen(path, "wb");
-    free(path);
     if (!fp) {
+        free(path);
         return OSH_EIO;
     }
 
@@ -314,7 +314,12 @@ enum osh_status osh_scoring_save_mcpl_output(struct osh_scoring_workspace const 
         ok = 0;
     }
     if (!ok) {
+        /* A short file would still carry the full record count in its header;
+         * remove it rather than leave a file that looks complete. */
+        (void) remove(path);
+        free(path);
         return OSH_EIO;
     }
+    free(path);
     return OSH_OK;
 }

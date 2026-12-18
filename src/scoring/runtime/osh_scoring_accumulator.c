@@ -76,6 +76,14 @@ void osh_scoring_accumulator_zero(struct osh_scoring_accumulator *acc) {
      * batches yet" even then. */
     acc->weight = 0.0;
     acc->nbatch = 0u;
+    /* An MCPL page has len 1 and books into its append buffer instead; empty it
+     * (the records themselves need no clearing: only [0, count) is ever read). */
+    if (acc->mcpl_count) {
+        *acc->mcpl_count = 0u;
+    }
+    if (acc->mcpl_overflow) {
+        *acc->mcpl_overflow = 0;
+    }
     if (acc->len == 0u) {
         return;
     }

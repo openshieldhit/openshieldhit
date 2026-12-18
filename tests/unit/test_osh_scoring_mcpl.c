@@ -311,6 +311,17 @@ static void test_score_mcpl_books_records_and_enforces_max_records(void) {
     assert_close(page->acc.mcpl_records[1].weight, 0.25);
     ASSERT_TRUE(page->acc.mcpl_records[1].gen == 1u);
 
+    /* Zeroing the accumulator empties the append buffer and clears the
+     * overflow flag, so the page can book again. */
+    ASSERT_TRUE(*page->acc.mcpl_overflow == 1);
+    osh_scoring_accumulator_zero(&page->acc);
+    ASSERT_TRUE(*page->acc.mcpl_count == 0u);
+    ASSERT_TRUE(*page->acc.mcpl_overflow == 0);
+    rc = osh_scoring_score_step(
+        &rt, osh_scoring_runtime_master_accumulators(&rt), osh_scoring_runtime_master_scratch(&rt), &part, &st);
+    ASSERT_TRUE(rc == OSH_OK);
+    ASSERT_TRUE(*page->acc.mcpl_count == 1u);
+
     osh_scoring_runtime_free(&rt);
     osh_scoring_workspace_free(ws);
 }
@@ -815,6 +826,54 @@ static void test_score_mcpl_honours_page_filters(void) {
     osh_scoring_workspace_free(ws);
 }
 
+/* Energy cuts compare against the exit energy, the state the record carries:
+ * a step entering above the cut but leaving below it is not booked, so every
+ * recorded particle satisfies the cut (#329 review). */
+static void test_score_mcpl_filters_on_exit_energy(void) {
+    char const *detect_cut = "Filter\n"
+                             "    Name Fast\n"
+                             "    E > 32\n"
+                             "\n"
+                             "Geometry Zone\n"
+                             "    Name UpstreamPlane\n"
+                             "    Zone Plane1\n"
+                             "\n"
+                             "Output\n"
+                             "    Filename osh_scoring_mcpl_test.mcpl\n"
+                             "    FileFormat MCPL\n"
+                             "    Geo UpstreamPlane\n"
+                             "    Quantity MCPL Fast\n"
+                             "    MaxRecords 2\n";
+    struct osh_scoring_workspace *ws = NULL;
+    struct osh_scoring_runtime rt;
+    struct particle part;
+    struct step st;
+
+    setup_one_zone_mcpl(detect_cut, 5u, &ws, &rt);
+    memset(&part, 0, sizeof(part));
+    part.pdg = 2212;
+    part.z = 1u;
+    part.a = 1u;
+
+    fill_step(&st, 30.0, 1.0, 0u); /* enters at 35 MeV, leaves at 30 MeV */
+    ASSERT_TRUE(
+        osh_scoring_score_step(
+            &rt, osh_scoring_runtime_master_accumulators(&rt), osh_scoring_runtime_master_scratch(&rt), &part, &st)
+        == OSH_OK);
+    ASSERT_TRUE(*rt.pages[0].acc.mcpl_count == 0u);
+
+    fill_step(&st, 33.0, 1.0, 0u); /* leaves at 33 MeV, above the cut */
+    ASSERT_TRUE(
+        osh_scoring_score_step(
+            &rt, osh_scoring_runtime_master_accumulators(&rt), osh_scoring_runtime_master_scratch(&rt), &part, &st)
+        == OSH_OK);
+    ASSERT_TRUE(*rt.pages[0].acc.mcpl_count == 1u);
+    assert_close(rt.pages[0].acc.mcpl_records[0].ekin, 33.0);
+
+    osh_scoring_runtime_free(&rt);
+    osh_scoring_workspace_free(ws);
+}
+
 /* The MCPL append buffer lives only on the master accumulator set: the private
  * sets that variance batching and --score-replicas deposit into are built by
  * osh_scoring_runtime_alloc_accumulator_set(), which allocates the binned
@@ -1071,6 +1130,7 @@ int main(void) {
     test_estimate_memory_counts_the_mcpl_append_buffer();
     test_score_mcpl_guards_a_corrupt_accumulator();
     test_score_mcpl_honours_page_filters();
+    test_score_mcpl_filters_on_exit_energy();
     test_compile_rejects_mcpl_with_variance();
     test_has_mcpl_page_is_false_without_an_mcpl_output();
     test_mcpl_full_page_attributes_a_maxrecords_overflow();
