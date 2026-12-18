@@ -426,12 +426,10 @@ static inline double _dist_elipcyl(double ra2, double rb2, struct ray const *r) 
  * a ray crosses the cone precisely where inside/outside flips. Substituting the
  * ray p + t*cp gives a*t^2 + 2*h*t + c = 0 with the coefficients below.
  *
- * @note ra2 (surface p[0], the TRC apex offset) is deliberately unused: the
- *       membership surface ignores it too. Whether that apex convention matches
- *       the TRC body setup is a separate, pre-existing question, out of scope
- *       for the G-1/G-2 distance fix.
+ * @note ra2 (surface p[0]) is unused: _setup_trc() places the body frame at
+ *       the cone apex, so the apex is always the local origin.
  *
- * @param[in] ra2 - unused apex offset (kept for call-site symmetry with the dispatch)
+ * @param[in] ra2 - unused, always 0 (kept for call-site symmetry with the dispatch)
  * @param[in] rb2 - cone slope^2 (surface p[1])
  * @param[in] r - ray which may or may not intersect. ray->cp must be normalized.
  *
@@ -445,7 +443,7 @@ static inline double _dist_cone(double ra2, double rb2, struct ray const *r) {
     double h;
     double c;
 
-    (void) ra2; /* apex offset is not part of the x^2 + y^2 - rb2*z^2 membership surface */
+    (void) ra2; /* the apex is the local origin, see _setup_trc() */
 
     a = (r->cp[0] * r->cp[0]) + (r->cp[1] * r->cp[1]) - rb2 * (r->cp[2] * r->cp[2]);
     h = (r->cp[0] * r->p[0]) + (r->cp[1] * r->p[1]) - rb2 * (r->cp[2] * r->p[2]);

@@ -1,0 +1,13 @@
+0    0           TRC with only seven parameters: rejected
+
+SPH    world   0.0       0.0       0.0     200.0
+TRC    trc1    0.0       0.0       0.0       0.0       0.0       5.0
+               2.0
+END
+
+VAC     +world -trc1
+TRC1    +trc1
+END
+
+1    2
+0    1

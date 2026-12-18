@@ -26,10 +26,10 @@ static int _setup_box(struct body *b);
 static enum osh_status _setup_vox(struct body *b);
 static int _setup_rpp(struct body *b);
 
-static int _setup_rcc(struct body *b);
-static int _setup_rec(struct body *b);
-static int _setup_trc(struct body *b);
-static int _setup_ell(struct body *b);
+static enum osh_status _setup_rcc(struct body *b);
+static enum osh_status _setup_rec(struct body *b);
+static enum osh_status _setup_trc(struct body *b);
+static enum osh_status _setup_ell(struct body *b);
 
 static int _setup_yzp(struct body *b);
 static int _setup_xzp(struct body *b);
@@ -108,17 +108,13 @@ static enum osh_status setup_body(struct body *b) {
         break;
 
     case OSH_GEMCA_BODY_RCC:
-        _setup_rcc(b);
-        break;
+        return _setup_rcc(b);
     case OSH_GEMCA_BODY_REC:
-        _setup_rec(b);
-        break;
+        return _setup_rec(b);
     case OSH_GEMCA_BODY_TRC:
-        _setup_trc(b);
-        break;
+        return _setup_trc(b);
     case OSH_GEMCA_BODY_ELL:
-        _setup_ell(b);
-        break;
+        return _setup_ell(b);
 
     case OSH_GEMCA_BODY_YZP:
         _setup_yzp(b);
@@ -735,11 +731,11 @@ static int _setup_rpp(struct body *b) {
  *
  * @param[in,out] b - the body which will be setup
  *
- * @returns 1
+ * @returns OSH_OK, or OSH_EINVAL for too few arguments.
  *
  * @author Niels Bassler
  */
-static int _setup_rcc(struct body *b) {
+static enum osh_status _setup_rcc(struct body *b) {
 
     int const nsurfs = 3;
     struct surface *sf;
@@ -747,6 +743,9 @@ static int _setup_rcc(struct body *b) {
     double *p;
     double *r;
 
+    if (b->na < OSH_GEMCA_NARGS_RCC) {
+        return OSH_EINVAL;
+    }
     /* Cylinder has a base point p, and is spanned by a user given vector t. */
     p = &(b->a[0]); /* center of cylinder base in OSH_COORD_UNIVERSE */
     r = &(b->a[3]); /* vector spanning the cylinder from the cylinder base in OSH_COORD_UNIVERSE. */
@@ -774,7 +773,7 @@ static int _setup_rcc(struct body *b) {
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_CYLZ);
     sf->p[0] = b->a[6] * b->a[6]; /* radius squared */
 
-    return 1;
+    return OSH_OK;
 }
 
 /**
@@ -783,172 +782,225 @@ static int _setup_rcc(struct body *b) {
  * @details
  *          REC given user args b->a[*]: (all in OSH_COORD_UNIVERSE)
  *          0,1,2: p - center of cylinder base
- *          3,4,5: r - height
- *          6,7,8: s - minor axis vector
- *          9,10,11: t - major axis vector
+ *          3,4,5: r - height vector, from the base to the top
+ *          6,7,8: s - first transverse semi-axis vector
+ *          9,10,11: t - second transverse semi-axis vector
+ *
+ *          The local frame is fixed by the card: +z along r, +x along s
+ *          (its part perpendicular to r), +y = z x x. s and t should be
+ *          perpendicular to r and to each other; only |t| is used.
  *
  * @param[in,out] b - the body which will be setup
  *
- * @returns 1
+ * @returns OSH_OK, or OSH_EINVAL for too few arguments or degenerate vectors.
  *
  * @author Niels Bassler
  */
-static int _setup_rec(struct body *b) {
+static enum osh_status _setup_rec(struct body *b) {
     int const nsurfs = 3;
     struct surface *sf; /* temporary surface */
+    enum osh_status rc;
 
     double *p;
     double *r;
     double *s;
     double *t;
-    double wt[3];
 
+    if (b->na < OSH_GEMCA_NARGS_REC) {
+        return OSH_EINVAL;
+    }
     p = &(b->a[0]); /* center of cylinder base */
     r = &(b->a[3]); /* height */
-    s = &(b->a[6]); /* minor axis vector */
-    t = &(b->a[9]); /* major axis vector */
+    s = &(b->a[6]); /* first transverse semi-axis */
+    t = &(b->a[9]); /* second transverse semi-axis */
 
+    /* ----------- Setup translation matrix: base at the local origin, r along +z, s along +x */
     b->coord = OSH_COORD_BZALIGN;
-
-    /* ----------- Setup translation matrix */
-    osh_vect_tmatrix_universe_to_frame(p, r, b->t);
+    rc = osh_vect_tmatrix_universe_to_frame_rs(p, r, s, b->t);
+    if (rc != OSH_OK) {
+        return rc;
+    }
 
     /* ----------- Setup surfaces */
     osh_gemca2_add_surfaces(b, nsurfs);
 
-    /* base plane */
+    /* base plane, at local z = 0 */
     sf = b->surfs[0];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEZ);
-    sf->p[0] = -1;    /* C */
-    sf->p[1] = -p[2]; /* D = -C * z0 */
+    sf->p[0] = -1; /* C */
+    sf->p[1] = 0;  /* D = -C * z0 */
 
-    /* top plane */
+    /* top plane, at local z = |r| */
     sf = b->surfs[1];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEZ);
-    osh_vect_add(p, r, wt); /* w is now the opposite point to p */
-    sf->p[0] = 1;           /* C, but opposite so normal vector points out of the cone */
-    sf->p[1] = -wt[2];      /* D = -C * z0 */
+    sf->p[0] = 1;                       /* C */
+    sf->p[1] = -sqrt(osh_vect_len2(r)); /* D = -C * z0 */
 
     sf = b->surfs[2];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_ELLZ);
-    sf->p[0] = osh_vect_len2(s); /* length^2 of minor axis */
-    sf->p[1] = osh_vect_len2(t); /* length^2 of major axis */
+    sf->p[0] = osh_vect_len2(s); /* semi-axis^2 along local x */
+    sf->p[1] = osh_vect_len2(t); /* semi-axis^2 along local y */
 
-    return 1;
+    return OSH_OK;
 }
 
 /**
- * @brief Setup a truncated code.
+ * @brief Setup a truncated cone.
  *
  * @details
  *          TRC given user args b->a[*]: (all in OSH_COORD_UNIVERSE)
  *          0,1,2: p - center point of cone base
- *          3,4,5: r - vector along cone center axis
+ *          3,4,5: r - vector along cone center axis, from the base to the top
  *          6: r1 - radius at cone base
  *          7: r2 - radius at cone top
- *          Note: r1 > r2.
+ *          r1 and r2 are >= 0, not both 0; either may be the larger one.
+ *
+ *          The cone surface x^2 + y^2 - k z^2 = 0 has its apex at the local
+ *          origin, so the frame is placed at the apex, on the axis at signed
+ *          distance a = h r1 / (r1 - r2) from the base. In that frame the base
+ *          lies at z = -a and the top at z = h - a, and the radius at z is
+ *          sqrt(k) |z| with k = ((r1 - r2) / h)^2. Radii equal to a relative
+ *          1e-6 give a cylinder, since the apex would be too far away to keep
+ *          body-local coordinates precise.
  *
  * @param[in,out] b - the body which will be setup
  *
- * @returns 1
+ * @returns OSH_OK, or OSH_EINVAL for too few arguments or invalid radii/height.
  *
  * @author Niels Bassler
  */
-static int _setup_trc(struct body *b) {
+static enum osh_status _setup_trc(struct body *b) {
 
     int const nsurfs = 3;
-    struct surface *sf; /* temporary surface */
+    double const trc_cyl_rtol = 1e-6; /* relative radius difference treated as a cylinder */
+    struct surface *sf;               /* temporary surface */
 
     double *p;
     double *r;
 
-    double wt[3];
+    double apex[3];
     double h;
     double r1;
-    double r2; /* scalar cylinder height, minor axis, major axis */
+    double r2;
+    double a;      /* signed distance from the base to the apex along r */
+    double z_base; /* local z of the base plane */
+    double z_top;  /* local z of the top plane */
+    int i;
 
+    if (b->na < OSH_GEMCA_NARGS_TRC) {
+        return OSH_EINVAL;
+    }
     p = &(b->a[0]); /* center point of cone base */
     r = &(b->a[3]); /* vector along cone center axis */
     r1 = (b->a[6]); /* radius at cone base */
     r2 = (b->a[7]); /* radius at cone top */
+    h = sqrt(osh_vect_len2(r));
+    if (!(h > 0.0) || !(r1 >= 0.0) || !(r2 >= 0.0) || (r1 == 0.0 && r2 == 0.0)) {
+        return OSH_EINVAL;
+    }
 
-    /* ----------- Setup translation matrix */
     b->coord = OSH_COORD_BZALIGN;
-    osh_vect_tmatrix_universe_to_frame(p, r, b->t);
-
-    /* ----------- Setup surfaces */
     osh_gemca2_add_surfaces(b, nsurfs);
 
-    /* base plane */
+    /* Nearly equal radii put the apex at a = h r1 / (r1 - r2), arbitrarily far
+     * away, and body-local coordinates of size |a| lose their precision. Below
+     * a relative difference of 1e-6 build a cylinder of the mean radius
+     * instead: it deviates from the cone by at most 5e-7 r, and the apex
+     * otherwise stays within 1e6 h of the body. */
+    if (fabs(r1 - r2) <= trc_cyl_rtol * fmax(r1, r2)) {
+        /* No usable apex: a cylinder, framed at the base like RCC. */
+        osh_vect_tmatrix_universe_to_frame(p, r, b->t);
+        z_base = 0.0;
+        z_top = h;
+
+        sf = b->surfs[2];
+        osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_CYLZ);
+        sf->p[0] = 0.25 * (r1 + r2) * (r1 + r2); /* mean radius squared */
+    } else {
+        a = h * r1 / (r1 - r2);
+        for (i = 0; i < 3; i++) {
+            apex[i] = p[i] + (a / h) * r[i];
+        }
+        osh_vect_tmatrix_universe_to_frame(apex, r, b->t);
+        z_base = -a;
+        z_top = h - a;
+
+        sf = b->surfs[2];
+        osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_CONE);
+        sf->p[0] = 0.0;                               /* apex at the local origin (unused by the evaluators) */
+        sf->p[1] = ((r1 - r2) / h) * ((r1 - r2) / h); /* k: radius^2 = k z^2 */
+    }
+
+    /* base plane: inside where z > z_base */
     sf = b->surfs[0];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEZ);
-    sf->p[0] = -1;    /* C */
-    sf->p[1] = -p[2]; /* D = -C * z0 */
+    sf->p[0] = -1;     /* C */
+    sf->p[1] = z_base; /* D = -C * z0 */
 
-    /* top plane */
+    /* top plane: inside where z < z_top */
     sf = b->surfs[1];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEZ);
-    osh_vect_add(p, r, wt); /* w is now the opposite point to p */
-    sf->p[0] = 1;           /* C, but opposite so normal vector points out of the cone */
-    sf->p[1] = -wt[2];      /* D = -C * z0 */
+    sf->p[0] = 1;      /* C */
+    sf->p[1] = -z_top; /* D = -C * z0 */
 
-    /* cone surface */
-    sf = b->surfs[2];
-    osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_CONE);
-    h = sqrt(osh_vect_len2(r));                 /* height of the cone */
-    sf->p[0] = h / (1.0 - r2 / r1);             /* slope factor */
-    sf->p[1] = sf->p[0] * sf->p[0] / (r1 * r1); /* shape parameter */
-
-    return 1;
+    return OSH_OK;
 }
 
 /**
  * @brief Setup an ellipsoid.
  *
  * @details
- *          RPP given user args b->a[*]: (all in OSH_COORD_UNIVERSE)
+ *          ELL given user args b->a[*]: (all in OSH_COORD_UNIVERSE)
  *          0,1,2: p - center point of ellipsoid
- *          3,4,5: r - vector1 from p
- *          6,7,8: s - vector2 from p
- *          9,10,11: t - vector3 from p
- *          r, s and t must be orthorgonal.
+ *          3,4,5: r - semi-axis vector 1 from p
+ *          6,7,8: s - semi-axis vector 2 from p
+ *          9,10,11: t - semi-axis vector 3 from p
+ *          r, s and t must be orthogonal.
+ *
+ *          The local frame is fixed by the card: +z along r, +x along s
+ *          (its part perpendicular to r), +y = z x x; only |t| is used.
  *
  * @param[in,out] b - the body which will be setup
  *
- * @returns 1
+ * @returns OSH_OK, or OSH_EINVAL for too few arguments or degenerate vectors.
  *
  * @author Niels Bassler
  */
-static int _setup_ell(struct body *b) {
+static enum osh_status _setup_ell(struct body *b) {
 
     int const nsurfs = 1;
     struct surface *sf; /* temporary surface */
+    enum osh_status rc;
 
     double *p;
     double *r;
     double *s;
     double *t;
 
+    if (b->na < OSH_GEMCA_NARGS_ELL) {
+        return OSH_EINVAL;
+    }
     p = &(b->a[0]); /* center point of ellipsoid */
-    r = &(b->a[3]); /* vector1 from p */
-    s = &(b->a[6]); /* vector2 from p */
-    t = &(b->a[9]); /* vector3 from p */
+    r = &(b->a[3]); /* semi-axis vector 1 */
+    s = &(b->a[6]); /* semi-axis vector 2 */
+    t = &(b->a[9]); /* semi-axis vector 3 */
 
-    /* ----------- Setup translation matrix */
+    /* ----------- Setup translation matrix: center at the local origin, r along +z, s along +x */
     b->coord = OSH_COORD_BZALIGN;
-    osh_vect_tmatrix_universe_to_frame(p, r, b->t);
+    rc = osh_vect_tmatrix_universe_to_frame_rs(p, r, s, b->t);
+    if (rc != OSH_OK) {
+        return rc;
+    }
 
-    /* ----------- Setup surfaces */
+    /* ----------- Setup surfaces: a closed ellipsoid, x^2/A^2 + y^2/B^2 + z^2/C^2 = 1 */
     osh_gemca2_add_surfaces(b, nsurfs);
     sf = b->surfs[0];
-    osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_ELLZ);
+    osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_ELLIPSOID);
+    sf->p[0] = osh_vect_len2(s); /* A^2, along local x */
+    sf->p[1] = osh_vect_len2(t); /* B^2, along local y */
+    sf->p[2] = osh_vect_len2(r); /* C^2, along local z */
 
-    /* lengths of vectors are stored, r^2 = vx^2 + vy^2 + vz^2 */
-    sf->p[0] = osh_vect_len2(r);
-    sf->p[1] = osh_vect_len2(s);
-    sf->p[2] = osh_vect_len2(t);
-
-    return 1;
+    return OSH_OK;
 }
 
 /**

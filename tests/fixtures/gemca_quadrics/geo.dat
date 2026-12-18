@@ -1,0 +1,40 @@
+0    0           REC/TRC/ELL placement: translated, rotated and widening bodies
+
+# Bodies are well apart, each in its own zone; see test_osh_gemca_quadric_bodies.c
+SPH    world   0.0       0.0       0.0     200.0
+# REC along +z, base at z = 10: spans z = 10..20, semi-axes 2 (x) and 3 (y)
+REC    rec1    0.0       0.0      10.0       0.0       0.0      10.0
+               2.0       0.0       0.0       0.0       3.0       0.0
+# REC along +x, base at x = 50: semi-axis 4 along y, 1 along z
+REC    rec2   50.0       0.0       0.0      10.0       0.0       0.0
+               0.0       4.0       0.0       0.0       0.0       1.0
+# TRC along +z, base at z = 10: radius 4 at z = 10 narrowing to 2 at z = 20
+TRC    trc1    0.0      50.0      10.0       0.0       0.0      10.0
+               4.0       2.0
+# TRC along -z, base at z = 20: radius 1 at z = 20 widening to 3 at z = 10
+TRC    trc2    0.0     -50.0      20.0       0.0       0.0     -10.0
+               1.0       3.0
+# TRC with equal radii: a cylinder of radius 2, z = 0..5
+TRC    trc3  -50.0       0.0       0.0       0.0       0.0       5.0
+               2.0       2.0
+# TRC with radii equal up to one ulp: a cylinder of radius 1 at (-50,50), z = 0..1
+TRC    trc4  -50.0      50.0       0.0       0.0       0.0       1.0
+               1.0 1.0000000000000002
+# ELL centred at z = -50: semi-axis 5 along z, 3 along (1,1,0), 1 along (-1,1,0)
+ELL    ell1    0.0       0.0     -50.0       0.0       0.0       5.0
+          2.12132034 2.12132034      0.0 -0.70710678 0.70710678       0.0
+END
+
+VAC     +world -rec1 -rec2 -trc1 -trc2 -trc3 -trc4 -ell1
+REC1    +rec1
+REC2    +rec2
+TRC1    +trc1
+TRC2    +trc2
+TRC3    +trc3
+TRC4    +trc4
+ELL1    +ell1
+END
+
+# Material assignments
+1    2 3 4 5 6 7 8
+0    1 1 1 1 1 1 1

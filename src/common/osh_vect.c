@@ -251,6 +251,30 @@ void osh_vect_matrix4_print(double const *tm) {
     printf("\n");
 }
 
+/* Store rows (S,T,R) and translations -<basis_i,P> of a UNIVERSE --> frame
+ * matrix; s, t and r must be an orthonormal right-handed triad. */
+static void tmatrix_rows(double const *origin, double const *s, double const *t, double const *r, double *tm) {
+    tm[0] = s[0];
+    tm[1] = s[1];
+    tm[2] = s[2];
+    tm[3] = -osh_vect_dot(origin, s); /* -<S,P> */
+
+    tm[4] = t[0];
+    tm[5] = t[1];
+    tm[6] = t[2];
+    tm[7] = -osh_vect_dot(origin, t); /* -<T,P> */
+
+    tm[8] = r[0];
+    tm[9] = r[1];
+    tm[10] = r[2];
+    tm[11] = -osh_vect_dot(origin, r); /* -<R/|R|,P> */
+
+    tm[12] = 0;
+    tm[13] = 0;
+    tm[14] = 0;
+    tm[15] = 1;
+}
+
 void osh_vect_tmatrix_universe_to_frame(double const *origin_universe, double const *axis, double *tm) {
 
     double s[OSH_VECT_DIM];
@@ -314,29 +338,42 @@ void osh_vect_tmatrix_universe_to_frame(double const *origin_universe, double co
      * with tm[i*4+3] == -<basis_i,P> evaluates p_frame = M^T (p_universe - P).
      * Rows, not columns: the two coincide only for a diagonal M, i.e. for a
      * body whose axis is +z. */
-    /* First row: S basis vector and translation -<S,P> */
-    tm[0] = s[0];
-    tm[1] = s[1];
-    tm[2] = s[2];
-    tm[3] = -osh_vect_dot(origin_universe, s); /* -<S,P> */
+    tmatrix_rows(origin_universe, s, t, r_norm, tm);
+}
 
-    /* Second row: T basis vector and translation -<T,P> */
-    tm[4] = t[0];
-    tm[5] = t[1];
-    tm[6] = t[2];
-    tm[7] = -osh_vect_dot(origin_universe, t); /* -<T,P> */
+enum osh_status osh_vect_tmatrix_universe_to_frame_rs(double const *origin_universe,
+                                                      double const *axis_r,
+                                                      double const *axis_s,
+                                                      double *tm) {
+    double r_norm[OSH_VECT_DIM];
+    double s[OSH_VECT_DIM];
+    double t[OSH_VECT_DIM];
+    double r_len2;
+    double s_len2;
+    double along;
+    int i;
 
-    /* Third row: R basis vector and translation -<R/|R|,P> */
-    tm[8] = r_norm[0];
-    tm[9] = r_norm[1];
-    tm[10] = r_norm[2];
-    tm[11] = -osh_vect_dot(origin_universe, r_norm); /* -<R/|R|,P> */
+    r_len2 = osh_vect_len2(axis_r);
+    s_len2 = osh_vect_len2(axis_s);
+    if (!(r_len2 > 0.0) || !(s_len2 > 0.0)) {
+        return OSH_EINVAL;
+    }
+    osh_vect_norm2(axis_r, r_norm);
 
-    /* Last row */
-    tm[12] = 0;
-    tm[13] = 0;
-    tm[14] = 0;
-    tm[15] = 1;
+    /* Gram-Schmidt: drop the component of axis_s along R. */
+    along = osh_vect_dot(axis_s, r_norm);
+    for (i = 0; i < OSH_VECT_DIM; i++) {
+        s[i] = axis_s[i] - (along * r_norm[i]);
+    }
+    /* Reject an axis_s (anti)parallel to R: what is left is rounding noise. */
+    if (osh_vect_len2(s) <= 1e-12 * s_len2) {
+        return OSH_EINVAL;
+    }
+    osh_vect_norm(s);
+    osh_vect_cross(r_norm, s, t); /* T = R x S, unit length since R and S are */
+
+    tmatrix_rows(origin_universe, s, t, r_norm, tm);
+    return OSH_OK;
 }
 
 void osh_vect_tmatrix_frame_to_universe(double const *origin_frame, double const *axis_universe, double *tm) {

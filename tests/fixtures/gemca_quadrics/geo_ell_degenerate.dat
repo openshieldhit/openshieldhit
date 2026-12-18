@@ -1,0 +1,13 @@
+0    0           ELL whose second semi-axis is parallel to the first: rejected
+
+SPH    world   0.0       0.0       0.0     200.0
+ELL    ell1    0.0       0.0       0.0       0.0       0.0       5.0
+               0.0       0.0       3.0       1.0       0.0       0.0
+END
+
+VAC     +world -ell1
+ELL1    +ell1
+END
+
+1    2
+0    1

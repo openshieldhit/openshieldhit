@@ -98,7 +98,7 @@ enum osh_status osh_gemca2_add_surf_pars(struct surface *s, int type) {
         s->np = 2;            /* [A,B]^2   x^2/A^2 + y^2/B^2 - 1 = 0 (center point is always at 0,0) in X,Y only */
         break;
     case OSH_GEMCA_SURF_CONE: /* cone , infinite along z */
-        s->np = 2;            /* [A,B]^2   x^2 + y^2 - (z-A)^2/B^2 = 0 (always along z) */
+        s->np = 2;            /* [A,k]   x^2 + y^2 - k z^2 = 0, apex at local 0 (A unused, kept 0) */
         break;
     default:
         return OSH_EINVAL;
