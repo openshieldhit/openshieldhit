@@ -1,53 +1,44 @@
-## Stalled PR cleanup (finish before the thermal-neutron work on [#350] starts)
+## Process
 
-The original authors no longer have time for these, so we finish them ourselves.
-Rule for every PR: merge the smallest correct core, move everything else to a
-follow-up issue, and do not add complexity.
+- The physics method is settled in the issue before any code is written.
+- Reviews mark what blocks the merge; everything else goes to a follow-up issue.
+- Tests stay proportionate to the change.
 
-- [x] [#326] MCS lateral step cap (fixes [#325]): merge almost as-is.
-  Merged 2026-12-18.
-  - [x] Justify the 0.2 mm cap with the PENELOPE / Bielajew & Salvat (2001)
-    argument (at least ~10 hinges per track), not with scoring-bin size
-  - [x] Cite Fernández-Varea et al. (1993) for the random hinge; keep
-    Fippel & Soukup (2004) for the overall framework
-  - [x] Docs: "of order 0.2 mm" (θ₀·s is a 1σ scale); cut the `detect.dat.md`
-    paragraph down to the passive-overlay sentence plus a link to `MSCAT`
-  - [x] Follow-up issue: PENELOPE-style truncation of boundary-limited steps
-    (with validation and regenerated references), and the Molière core σ
-    growing as steps get finer → [#351]
-- [x] [#311] Multi-format `Output` (fixes [#308]): simplify, then merge.
-  Merged 2026-12-18.
-  - [x] `Filename` is **always a stem**: strip a recognised extension, then
-    append the canonical extension for each format (decided 2026-12-18)
-  - [x] Remove the per-target filename overrides (`TEXT legacy.out BDO run.bdo`)
-  - [x] Keep: one page-set per block (1× memory), best-effort save with a
-    per-file diagnostic, RTDOSE in a mixed block writes the dose page, and
-    two formats that resolve to the same file are an error
-- [x] [#303] Point-deposit DLET/TLET ([#227]): close it and open a new, smaller PR.
-  [#303] closed; replacement [#352] merged 2026-12-18.
-  - [x] Material runtime: helper for the √e (LSS) tail below e_min, giving
-    S₀ = S_min·√(e₀/e_min), R and ∫S dE; leave `osh_material_runtime_sp_lookup()`
-    unchanged
-  - [x] Point scorer: DLET books (∫S dE, ΔE), TLET books (ΔE, R/ρ), which gives
-    DLET = 2S₀/3 and TLET = S₀/2; no new tables and no A-scaling
-  - [x] Tests: a recoil at 5 keV/u, independence of A at fixed e (³He vs ⁴He)
-  - [x] Docs: `docs/physics/let-averaging.md`
-  - [ ] Follow-up: warn loudly when a `LOADDEDX` curve does not reach e_min
-- [ ] [#329] MCPL phase-space dump ([#328]): keep our parts, drop the vendored library.
-  `.mcpl` added to the multi-format stem rule after [#311] merged; MCPL must
-  stand alone in its `FileFormat` list.
-  - [x] Our own MIT MCPL v3 writer (~320 lines) replaces `src/thirdparty/mcpl`,
-    the zlib fallback and the third-party licence notices
-  - [ ] Upstream `mcpltool` used in CI only, to round-trip the written files
-    (checked by hand against mcpl 2.2.8; CI job still to add)
-  - [x] An overflow of `MaxRecords` names MCPL and the page, not transport
-  - [x] Parse `MaxRecords` strictly (`strtoull`, end pointer, range check)
-  - [x] Follow-up issues: streaming or chunked flush instead of a fatal
-    `MaxRecords`; a naming roadmap for plane scorers (normal vector instead of
-    upstream/downstream) → [#353], [#354]
-- [ ] Process, from now on: the physics method is settled in the issue before
-  any code is written; reviews mark what blocks the merge and send everything
-  else to a follow-up issue; tests stay proportionate to the change
+The stalled-PR cleanup is done (2026-12-18): [#326], [#311], [#352] (replacing
+[#303]) and [#329] are merged. Their follow-ups are tracked as issues and listed
+in the sections below.
+
+## Research (deferred)
+
+- [ ] **Step-exact LET scoring.** The point-deposit DLET/TLET ([#227], [#352])
+  is exact for a full stop, but the step scorer still uses a midpoint rule,
+  LET = S(e_mid)·ρ, so DLET depends on the step length, most near the Bragg
+  peak. Generalisation:
+  - Build a cumulative G(e) = ∫ S de table per material and projectile at
+    material compile time, next to the CSDA range, with the √e (LSS) tail
+    below `emin`.
+  - Per step, book DLET as (ρ·[G(e_in) − G(e_out)], ΔE) and TLET as (ΔE, l).
+    Both are exact for any step length.
+  - The point deposit becomes the case e_out = 0, which removes its special
+    code and the "cutoff above `emin`" limitation in
+    `docs/physics/let-averaging.md`.
+
+  Settle in an issue first:
+  - the weight: mean (CSDA) loss or the straggled deposit;
+  - unrestricted or restricted (δ-ray) LET;
+  - which particles count (primaries, all charged particles, fragments);
+  - how a `Settings` medium/density override maps onto G(e).
+
+  Validation: a step-size scan in which the midpoint DLET drifts and the new
+  one does not (proton and carbon SOBPs in water).
+
+  Relevant beyond OSH: the method needs only S(e) tables, so it carries over
+  to a TOPAS extension scorer (G(e) from `G4EmCalculator`, booked from pre-
+  and post-step kinetic energies). Geant4/TOPAS LET scoring has documented
+  step-size and end-of-range sensitivity (Granville & Sawakuchi 2015;
+  Cortés-Giraldo & Carabe 2015, both PMB). Keep the OSH kernel as small,
+  dependency-free functions so it can be shared, and write it up as a methods
+  note once OSH and TOPAS agree.
 
 ## Near-Term API / Architecture
 
@@ -78,6 +69,7 @@ follow-up issue, and do not add complexity.
 - [ ] Support lazy extension of material/projectile runtime tables at batch
       boundaries
 - [ ] Add batch/SIMD lookup helpers for stopping power and CSDA range
+- [ ] Warn when a `LOADDEDX` curve does not reach `emin` ([#356])
 
 ## Geometry / GEMCA
 
@@ -134,6 +126,7 @@ by abrasion and Fermi break-up are banked in the neutron pool and drained by
 - **Tier-2 fallback**: Tripathi `σ_R` + geometric `σ_el` for any (Z,A) not in Tier-1.
 - **Neutron pool**: full SoA (pos, dir, energy, weight, prim_idx, gen, RNG stream).
   Capacity = nstat; drained in wavefront batches sized to the geometry-scratch buffer.
+  Overflows silently above ~1 neutron per primary ([#315]).
 - **Transport loop**: GEMCA boundary distances, free-path sampling, reaction dispatch.
 - **Reaction channels**: elastic (isotropic CM; n-p recoil proton returned),
   `(n,γ)` capture, `(n,p)`/`(n,α)` two-body, compound nucleus → Fermi break-up
@@ -149,7 +142,11 @@ by abrasion and Fermi break-up are banked in the neutron pool and drained by
 - [ ] Charged secondaries from neutron reactions (n,p)/(n,α) fed back into the
       ion transport family (currently deposited locally)
 - [ ] Local neutron energy deposits scored (point-deposit scoring path)
-- [ ] Thermal-neutron physics below 1 eV (separate issue [#178])
+- [ ] Neutron pool overflow: neutrons are dropped silently above ~1 neutron
+      per primary, and `--pool-capacity` has no effect ([#315]); fix before
+      validating neutron spectra against FLUKA
+- [ ] Thermal neutrons, stage 1: free-gas target motion ([#350]); [#178] was
+      the 0 K model
 - [ ] Validation: compare neutron fluence to FLUKA or TOPAS reference for
       130 MeV protons on water
 
@@ -161,9 +158,10 @@ by abrasion and Fermi break-up are banked in the neutron pool and drained by
 
 ## Scoring
 
-- [ ] Zone scoring
 - [ ] Alanine detector response
-- [ ] MCPL phase-space output
+- [ ] MCPL follow-ups: variance/replicas ([#331]), streaming to disk ([#353]),
+      upstream-reader CI ([#357])
+- [ ] Naming and convention roadmap for plane (surface) scorers ([#354])
 
 ## CT / Voxel / RTDOSE Workflow
 
@@ -250,3 +248,7 @@ Positioning in `osh_sim` (manual / current design):
 [#352]: https://github.com/openshieldhit/openshieldhit/pull/352
 [#353]: https://github.com/openshieldhit/openshieldhit/issues/353
 [#354]: https://github.com/openshieldhit/openshieldhit/issues/354
+[#315]: https://github.com/openshieldhit/openshieldhit/issues/315
+[#331]: https://github.com/openshieldhit/openshieldhit/issues/331
+[#356]: https://github.com/openshieldhit/openshieldhit/issues/356
+[#357]: https://github.com/openshieldhit/openshieldhit/issues/357
