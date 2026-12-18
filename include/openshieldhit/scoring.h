@@ -159,7 +159,8 @@ struct osh_scoring_workspace {
  * output sharing the same pages (see @ref osh_scoring_compile), so scoring memory
  * never grows with the number of formats.  `filename` is always a stem: a
  * recognised trailing extension is stripped and the canonical extension of each
- * format is appended (`.dat` TEXT, `.bdo` BDO, `.dcm` RTDOSE, `.svg` SVG).
+ * format is appended (`.dat` TEXT, `.bdo` BDO, `.dcm` RTDOSE, `.svg` SVG,
+ * `.mcpl` MCPL).
  */
 struct osh_scoring_output_def {
     char *filename;      /* Output file stem; the extension is derived per format. */

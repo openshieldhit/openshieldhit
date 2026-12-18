@@ -408,6 +408,19 @@ static enum osh_scoring_diff_kind diff_kind_from_str(char const *s) {
     return OSH_SCORING_DIFF_NONE;
 }
 
+/* Return 1 when the Output block lists the (lowercase) format keyword @p fmt
+ * anywhere in its FileFormat card, else 0. */
+static int output_lists_format(struct osh_scoring_output_def const *out, char const *fmt) {
+    size_t k;
+
+    for (k = 0u; k < out->nfileformats; ++k) {
+        if (out->fileformats[k] && strcmp(out->fileformats[k], fmt) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int runtime_supports_geometry(struct osh_scoring_geometry_runtime const *geo) {
     if (!geo) {
         return 0;
@@ -973,7 +986,6 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
              * output file it owns exclusively, so require both directions of the
              * pairing up front rather than discovering a mismatch at save time. */
             if (score_kind == OSH_SCORING_SCORE_MCPL) {
-                char const *ff = ws->outputs[i].fileformat;
                 if (rt->geometries[gidx].geo_kind != OSH_SCORING_GEO_ZONE) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': Quantity MCPL requires Geometry Zone",
@@ -981,9 +993,19 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
-                if (!ff || strcmp(ff, "mcpl") != 0) {
+                if (!output_lists_format(&ws->outputs[i], "mcpl")) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': Quantity MCPL requires FileFormat MCPL",
+                                    ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                    rc = OSH_ENOTSUP;
+                    goto fail;
+                }
+                /* The page holds a record stream, not binned data, so no other
+                 * writer can render it; refuse the mix instead of writing an
+                 * all-zero TEXT/BDO file beside the .mcpl. */
+                if (ws->outputs[i].nfileformats != 1u) {
+                    OSH_DIAG_ERRORF(diag,
+                                    "Scoring output '%s': FileFormat MCPL cannot be combined with other formats",
                                     ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
                     rc = OSH_ENOTSUP;
                     goto fail;
@@ -1009,7 +1031,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
-            } else if (ws->outputs[i].fileformat && strcmp(ws->outputs[i].fileformat, "mcpl") == 0) {
+            } else if (output_lists_format(&ws->outputs[i], "mcpl")) {
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring output '%s': FileFormat MCPL requires Quantity MCPL",
                                 ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");

@@ -100,9 +100,11 @@ formats** (two formats or ten, the accumulator memory is the same), and each
 history is deposited only once.
 
 File names: **`Filename` is always a name stem.** A known extension
-(`.dat .txt .bdo .bdz .bin .dcm .svg`, any case) is dropped if present, then the
-canonical one is added per format: `.dat` (TEXT), `.bdo` (BDO), `.dcm` (RTDOSE),
-`.svg` (SVG).
+(`.dat .txt .bdo .bdz .bin .dcm .svg .mcpl`, any case) is dropped if present,
+then the canonical one is added per format: `.dat` (TEXT), `.bdo` (BDO), `.dcm`
+(RTDOSE), `.svg` (SVG), `.mcpl` (MCPL). `FileFormat MCPL` writes a phase-space
+dump rather than a scored grid, so it cannot be combined with other formats in
+the same block.
 
 - `Filename NB_msh` with `FileFormat TEXT BDO` writes `NB_msh.dat` and
   `NB_msh.bdo`.

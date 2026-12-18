@@ -394,6 +394,9 @@ static void test_save_mcpl_output_packs_every_direction_branch(void) {
     int c;
 
     setup_one_zone_mcpl(detect, 5u, &ws, &rt);
+    /* Filename is a stem: the canonical .mcpl extension is appended once. */
+    ASSERT_TRUE(rt.noutputs == 1u);
+    ASSERT_TRUE(strcmp(rt.outputs[0].filename, "osh_scoring_mcpl_test.mcpl") == 0);
     memset(&part, 0, sizeof(part));
     part.pdg = 2112;
 
@@ -457,6 +460,13 @@ static void test_compile_rejects_malformed_mcpl_output(void) {
            binning for Diff1 to apply to. */
         "Geometry Zone\n    Name Z\n    Zone Plane1\n\nOutput\n    Filename a\n    FileFormat MCPL\n    Geo Z\n    "
         "Quantity MCPL\n    MaxRecords 10\n    Diff1 0.1 200.0 100 LOG\n",
+        /* FileFormat MCPL alongside another format (issue #308 multi-format):
+           no other writer can render a record stream. */
+        "Geometry Zone\n    Name Z\n    Zone Plane1\n\nOutput\n    Filename a\n    FileFormat MCPL TEXT\n    Geo Z\n"
+        "    Quantity MCPL\n    MaxRecords 10\n",
+        /* MCPL as a secondary format of a scored-quantity block. */
+        "Geometry Zone\n    Name Z\n    Zone Plane1\n\nOutput\n    Filename a\n    FileFormat TEXT MCPL\n    Geo Z\n"
+        "    Quantity Energy\n",
     };
 
     for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {

@@ -74,6 +74,9 @@ static char const *format_canonical_ext(char const *fmt) {
     if (strcmp(fmt, "svg") == 0) {
         return ".svg";
     }
+    if (strcmp(fmt, "mcpl") == 0) {
+        return ".mcpl";
+    }
     return NULL;
 }
 
@@ -111,7 +114,7 @@ static int suffix_case_equal(char const *text, size_t textlen, char const *suffi
  * returned string; returns NULL on allocation failure (the format is validated
  * to be known before this is called). */
 static char *derive_format_filename(char const *stem, char const *fmt) {
-    static char const *const known_ext[] = {".dat", ".txt", ".bdo", ".bdz", ".bin", ".dcm", ".svg"};
+    static char const *const known_ext[] = {".dat", ".txt", ".bdo", ".bdz", ".bin", ".dcm", ".svg", ".mcpl"};
     char const *ext = format_canonical_ext(fmt);
     size_t stemlen;
     size_t base;
