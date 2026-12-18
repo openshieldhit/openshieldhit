@@ -113,22 +113,23 @@ jobs:
           - name: linux-gcc
             os: ubuntu-24.04
             cc: gcc
+            detect_leaks: 1
           - name: linux-clang
             os: ubuntu-24.04
             cc: clang
+            detect_leaks: 1
           - name: macos-clang
             os: macos-latest
             cc: clang
+            detect_leaks: 0
     env:
       # The `asan` preset pins no toolchain, so pick the compiler per matrix leg.
       CC: ${{ matrix.cc }}
-      # LeakSanitizer is disabled for now: the codebase still has benign at-exit
-      # "leaks" (memory reachable at process teardown) that would otherwise mask
-      # the memory-safety signal this job exists to provide.  abort_on_error and
-      # halt_on_error turn a sanitizer report into a non-zero exit so ctest fails.
-      # LSan is unsupported on macOS anyway, where detect_leaks=0 is a harmless
-      # no-op.
-      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+      # LeakSanitizer runs on the Linux legs: the suite is leak-free since the
+      # GEMCA teardown fix (#323), so a new leak fails CI.  It is unsupported on
+      # macOS, hence detect_leaks=0 there.  abort_on_error and halt_on_error turn
+      # a sanitizer report into a non-zero exit so ctest fails.
+      ASAN_OPTIONS: detect_leaks=${{ matrix.detect_leaks }}:abort_on_error=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
     - name: Checkout code

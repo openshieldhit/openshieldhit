@@ -5,9 +5,13 @@
 #include "common/osh_abort.h"
 #include "common/osh_diag.h"
 
+/* Returns NULL for a missing or empty stack. */
 struct stackitem *osh_gemca_stack_pop(struct stack *s) {
     struct stackitem *si;
 
+    if (s == NULL || s->ni == 0) {
+        return NULL;
+    }
     (s->ni)--;
     si = s->si[s->ni];
     return si;
@@ -66,11 +70,12 @@ size_t osh_gemca_stack_push(struct stack **ps, struct stackitem *i) {
     return s->ni;
 }
 
+/* Frees the stack and the items still on it; popped items belong to the caller. */
 void osh_gemca_stack_free(struct stack **ps) {
     size_t i;
     if ((ps == NULL) || (*ps == NULL))
         return;
-    for (i = 0; i < (*ps)->n; i++) {
+    for (i = 0; i < (*ps)->ni; i++) {
         free((*ps)->si[i]);
     }
     free((*ps)->si);

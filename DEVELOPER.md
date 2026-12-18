@@ -706,10 +706,9 @@ configure and build presets are defined in `CMakePresets.json`.
 > Use the `asan` preset (or `-DOSH_ENABLE_SANITIZERS=ON` on any GCC/Clang
 > configure) to build with AddressSanitizer + UndefinedBehaviorSanitizer; CI runs
 > the full test suite under it on three toolchains — Linux GCC, Linux Clang, and
-> macOS Apple Clang — so implementation-specific reports surface on each. Run
-> leak checks separately: the `asan` CI job sets
-> `ASAN_OPTIONS=detect_leaks=0` while the codebase's benign at-exit leaks are
-> worked through, so LeakSanitizer does not fire there by default.
+> macOS Apple Clang — so implementation-specific reports surface on each.
+> LeakSanitizer is on in the two Linux jobs (`detect_leaks=1`), so a new leak
+> fails CI; it is unsupported on macOS.
 
 ### §14.2 Common Commands
 
@@ -756,7 +755,7 @@ cmake --build --preset asan --parallel
 ```
 
 ```bash
-ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build_asan --output-on-failure
+ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build_asan --output-on-failure
 ```
 
 ### §14.3 Formatting and Static Analysis
