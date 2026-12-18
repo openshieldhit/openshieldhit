@@ -129,11 +129,23 @@ primary's phase space is drawn identically.
 BEAMPOS  <X>  <Y>  <Z>   [cm]
 ```
 
-Physical starting position of the beam in UNIVERSE coordinates [cm].
-This is the point where primary particles are created.
+Starting position of the beam [cm], where primary particles are created.
 
-- For a beam entering along +Z, a negative Z value places the start
-  upstream (in front of) the geometry.
+`BEAMPOS` is given in the **beam frame**. This frame has its origin at the
+universe origin and its +z axis along the beam direction set by `BEAMDIR`. The
+start position in universe coordinates is R·`BEAMPOS`, where R is the rotation
+that turns +z onto the beam direction.
+
+- Without `BEAMDIR` (θ = 0) the beam frame is the universe frame, and
+  `BEAMPOS` is the universe position.
+- A negative Z always places the start upstream of the origin, whatever the
+  beam direction.
+- Example: with `BEAMDIR 180 0` (beam along −Z), `BEAMPOS 0 0 -15` starts the
+  beam 15 cm upstream, at universe z = +15 cm. Writing `BEAMPOS 0 0 15` here
+  would start it at universe z = −15 cm, downstream of the origin.
+- With `BEAMDIR 2.15 45`, `BEAMPOS 0 0 -200` starts the beam at about
+  (−5.3, −5.3, −199.9) cm in universe coordinates, not at (0, 0, −200).
+- The `Position` line printed at start-up shows `BEAMPOS` in the beam frame.
 - When `USECBEAM` is active, the X and Y here apply to the single-spot
   template only; USECBEAM spot positions override them.  The Z value is
   always used as the beam-entrance plane.
@@ -463,7 +475,7 @@ independent runs — the standard approach for Monte Carlo uncertainty estimatio
 | Key | Status | Notes |
 |-----|--------|-------|
 | `BEAMDIV` | supported | Angular divergence [mrad] and optional focus position |
-| `BEAMDIR` | supported | Beam direction angles θ, φ [rad] |
+| `BEAMDIR` | supported | Beam direction: polar angle θ from +Z [0–180°] and azimuth φ [0–360°], in degrees. Also rotates `BEAMPOS` (see [BEAMPOS](#beampos)) |
 | `USEPARLEV` | not yet implemented | Parallel lever beam optics file |
 | `USEBMOD` | not yet implemented | Ripple filter / beam modifier |
 | `BMODMC` | stub | Logs a warning, ignored |
