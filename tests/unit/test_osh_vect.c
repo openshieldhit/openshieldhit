@@ -136,6 +136,36 @@ void test_universe_to_frame_transform_offaxis(void) {
     ASSERT_TRUE(fabs(out.cp[2] - 1.0) < OSH_VECT_EPS);
 }
 
+/* osh_vect_tmatrix_universe_to_frame_rs() takes its transverse axis from the
+ * caller: S must follow the part of axis_s perpendicular to R, T = R x S, and
+ * the origin must land on the local origin. axis_s is tilted towards R on
+ * purpose, so the Gram-Schmidt step is exercised. */
+void test_universe_to_frame_rs(void) {
+    double p[3] = {50.0, 1.0, -2.0};
+    double axis_r[3] = {10.0, 0.0, 0.0};
+    double axis_s[3] = {0.5, 4.0, 0.0}; /* perpendicular part is along +y */
+    double parallel[3] = {-3.0, 0.0, 0.0};
+    double tm[16];
+    double p_local[3];
+    double cross[3];
+
+    ASSERT_TRUE(osh_vect_tmatrix_universe_to_frame_rs(p, axis_r, axis_s, tm) == OSH_OK);
+
+    /* rows: S = +y, T = R x S = +z, R = +x */
+    ASSERT_TRUE(fabs(tm[1] - 1.0) < OSH_VECT_EPS);
+    ASSERT_TRUE(fabs(tm[6] - 1.0) < OSH_VECT_EPS);
+    ASSERT_TRUE(fabs(tm[8] - 1.0) < OSH_VECT_EPS);
+    osh_vect_cross(&tm[0], &tm[4], cross);
+    ASSERT_TRUE(fabs(osh_vect_dot(cross, &tm[8]) - 1.0) < OSH_VECT_EPS); /* right-handed */
+
+    osh_vect_trans_point(p, p_local, tm);
+    ASSERT_TRUE(fabs(p_local[0]) < OSH_VECT_EPS);
+    ASSERT_TRUE(fabs(p_local[1]) < OSH_VECT_EPS);
+    ASSERT_TRUE(fabs(p_local[2]) < OSH_VECT_EPS);
+
+    ASSERT_TRUE(osh_vect_tmatrix_universe_to_frame_rs(p, axis_r, parallel, tm) == OSH_EINVAL);
+}
+
 int main(void) {
     printf("Running osh_vect tests...\n");
 
@@ -145,6 +175,7 @@ int main(void) {
     test_orthogonal_basis_right_handed();
     test_frame_to_universe_transform();
     test_universe_to_frame_transform_offaxis();
+    test_universe_to_frame_rs();
 
     printf("All tests passed.\n");
     return 0;

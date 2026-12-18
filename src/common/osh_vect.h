@@ -6,6 +6,8 @@
 
 #include <stddef.h>
 
+#include "openshieldhit/status.h"
+
 /**
  * @brief  Add p to q.
  *
@@ -247,6 +249,33 @@ void osh_vect_matrix4_print(double const *tm);
  * @author Niels Bassler
  */
 void osh_vect_tmatrix_universe_to_frame(double const *origin_universe, double const *axis, double *tm);
+
+/**
+ * @brief Builds the UNIVERSE --> frame matrix for a body whose transverse axes
+ * are given by the input, not generated.
+ *
+ * @details Same matrix layout and affine rule as
+ * osh_vect_tmatrix_universe_to_frame(), but the transverse basis follows the
+ * caller's second vector instead of an arbitrary one:
+ *   local +z (R) = axis_r / |axis_r|
+ *   local +x (S) = the part of axis_s perpendicular to R, normalised
+ *   local +y (T) = R x S, so (S,T,R) is right-handed and orthonormal even when
+ *                  axis_s is not exactly perpendicular to axis_r.
+ * Used by REC and ELL, whose cards give the orientation of their transverse
+ * semi-axes explicitly.
+ *
+ * @param[in] origin_universe[3] - frame origin, in UNIVERSE coordinates
+ * @param[in] axis_r[3] - local +z direction; need not be normalised
+ * @param[in] axis_s[3] - local +x direction, up to its component along axis_r
+ * @param[out] tm[16] - transformation matrix
+ *
+ * @returns OSH_OK, or OSH_EINVAL when axis_r is zero or axis_s has no part
+ * perpendicular to it (tm is then left unchanged).
+ */
+enum osh_status osh_vect_tmatrix_universe_to_frame_rs(double const *origin_universe,
+                                                      double const *axis_r,
+                                                      double const *axis_s,
+                                                      double *tm);
 
 /**
  * @brief Builds the frame --> UNIVERSE transformation matrix, i.e. the opposite
