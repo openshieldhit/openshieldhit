@@ -253,7 +253,9 @@ multi-format `Output` block does (`FileFormat TEXT BDO`, issue #308):
 `osh_scoring_compile()` expands it into one runtime output per format, all
 sharing the same `page_indices` into the single `rt->pages[]` accumulator set, so
 the accumulator memory is independent of the format count. `osh_scoring_estimate_memory()`
-counts a block's pages once for the same reason.
+counts a block's pages once for the same reason. The block's `Filename` is always
+a stem: each runtime output gets the canonical extension of its format
+(`osh_scoring_multiformat.c`), for single-format and default-BDO blocks too.
 
 ### ASCII (`text`, `txt`, `ascii`, `dat`)
 

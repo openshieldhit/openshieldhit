@@ -12,7 +12,8 @@ struct osh_scoring_runtime;
 struct osh_diag_sink;
 
 /**
- * @brief Expand a multi-format `Output` block into one runtime output per format.
+ * @brief Expand each `Output` block into one runtime output per format, with
+ *        filenames derived from the block's `Filename` stem.
  *
  * @details
  * Phases 1-6 of @ref osh_scoring_compile compile each cold `Output` block into
@@ -22,9 +23,10 @@ struct osh_diag_sink;
  * block's `page_indices` — a cheap `size_t` copy; nothing in `rt->pages[]` is
  * duplicated, so scoring memory is independent of the format count (issue #308).
  *
- * With more than one format the block's `Filename` becomes a stem and each target
- * gets a canonical extension (or an explicit per-target name); a single format
- * keeps the filename as written, so an existing input file is unaffected.  RTDOSE
+ * `Filename` is always a stem: a recognised trailing extension is stripped and
+ * each target gets the canonical extension of its format.  An input whose
+ * `Filename` already carries the canonical extension (`dose.bdo` + BDO,
+ * `idd.dat` + TEXT) therefore writes exactly the file it did before.  RTDOSE
  * targets are reduced to a single page (see the single-format vs mixed-block rules
  * documented in `docs/user/detect.dat.md`).
  *

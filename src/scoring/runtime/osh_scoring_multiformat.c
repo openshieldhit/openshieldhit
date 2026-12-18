@@ -8,9 +8,9 @@
  * building the page/geometry runtime.  The single entry point,
  * @ref osh_scoring_expand_multiformat_outputs, is the former "Phase 7": it turns
  * one cold block requesting K formats into K runtime outputs that share the
- * block's page indices, derives per-format filenames, resolves the RTDOSE
- * target's single page, and rejects blocks whose targets would collide or misuse
- * RTDOSE.
+ * block's page indices, derives every target's filename from the block's
+ * `Filename` stem, resolves the RTDOSE target's single page, and rejects blocks
+ * whose targets would collide or misuse RTDOSE.
  */
 
 #include "scoring/runtime/osh_scoring_multiformat.h"
@@ -238,8 +238,7 @@ static enum osh_status resolve_rtdose_page(struct osh_scoring_workspace const *w
 }
 
 /* Reject two targets in a block that resolve to the same output path (e.g.
- * "FileFormat TEXT DAT" — both canonicalise to .dat, or two overrides that
- * name the same file). */
+ * "FileFormat TEXT DAT": both canonicalise to .dat). */
 static enum osh_status check_block_collisions(struct osh_scoring_workspace const *ws,
                                               struct osh_scoring_runtime const *rt,
                                               struct osh_diag_sink const *diag,
@@ -294,14 +293,21 @@ static enum osh_status expand_one_block(struct osh_scoring_workspace const *ws,
     size_t *primary_pages_full;
     size_t dose_page_index = 0u;
     int primary_is_rtdose;
-    int has_primary_override;
     int block_has_rtdose = 0;
     char *resolved_name;
     enum osh_status rc;
     size_t k;
 
-    /* A block with no FileFormat line keeps its default (BDO) runtime output from
-     * phases 1-6 as is — nothing to expand, and fileformats[] is empty. */
+    /* Filename is always a stem: the primary target (the block's first format,
+     * or the default BDO when no FileFormat line was given) gets the canonical
+     * extension of its format, like every extra target below. */
+    resolved_name = derive_format_filename(stem, primary->fileformat);
+    if (!resolved_name) {
+        return OSH_ENOMEM;
+    }
+    free(primary->filename);
+    primary->filename = resolved_name;
+
     if (nf_i == 0u) {
         return OSH_OK;
     }
@@ -309,7 +315,6 @@ static enum osh_status expand_one_block(struct osh_scoring_workspace const *ws,
     primary_npages_full = primary->npages;
     primary_pages_full = primary->page_indices;
     primary_is_rtdose = format_is_rtdose(cold->fileformats[0]);
-    has_primary_override = cold->fileformat_filenames != NULL && cold->fileformat_filenames[0] != NULL;
 
     for (k = 0u; k < nf_i; ++k) {
         if (format_is_rtdose(cold->fileformats[k])) {
@@ -323,19 +328,6 @@ static enum osh_status expand_one_block(struct osh_scoring_workspace const *ws,
         if (rc != OSH_OK) {
             return rc;
         }
-    }
-
-    resolved_name = NULL;
-    if (has_primary_override) {
-        resolved_name = strdup(cold->fileformat_filenames[0]);
-    } else if (nf_i > 1u) {
-        resolved_name = derive_format_filename(stem, cold->fileformats[0]);
-    }
-    if (resolved_name != NULL) {
-        free(primary->filename);
-        primary->filename = resolved_name;
-    } else if (has_primary_override || nf_i > 1u) {
-        return OSH_ENOMEM;
     }
 
     for (k = 1u; k < nf_i; ++k) {
@@ -352,11 +344,7 @@ static enum osh_status expand_one_block(struct osh_scoring_workspace const *ws,
         if (!extra->fileformat) {
             return OSH_ENOMEM;
         }
-        if (cold->fileformat_filenames != NULL && cold->fileformat_filenames[k] != NULL) {
-            extra->filename = strdup(cold->fileformat_filenames[k]);
-        } else {
-            extra->filename = derive_format_filename(stem, fmt);
-        }
+        extra->filename = derive_format_filename(stem, fmt);
         if (!extra->filename) {
             return OSH_ENOMEM;
         }

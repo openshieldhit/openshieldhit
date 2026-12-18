@@ -14,8 +14,9 @@
  *   test_fanout_shares_pages      — one block, two formats: 2 outputs, 2 pages,
  *                                   both outputs point at the same pages
  *   test_derived_filenames        — stem + canonical extension per format
- *   test_single_format_verbatim   — one format keeps the filename byte-for-byte
- *   test_override_filenames        — per-target override names are used verbatim
+ *   test_single_format_stem       — Filename is a stem with one format too;
+ *                                   canonical names are unchanged
+ *   test_unknown_format_rejected  — a typo in FileFormat is an error
  *   test_writes_all_files         — save emits one file per format
  *   test_partial_write_best_effort — failed target does not stop later targets
  *   test_collision_rejected       — two formats resolving to one path is an error
@@ -225,43 +226,73 @@ static void test_derived_filenames(void) {
     remove(path);
 }
 
-/* A single format leaves the filename exactly as written — no extension is
- * appended or stripped — so every existing detect.dat is unaffected. */
-static void test_single_format_verbatim(void) {
+/* Filename is always a stem, also with a single format or the default BDO.  A
+ * Filename that already carries the canonical extension of its format (as all
+ * existing inputs do) therefore resolves to exactly the same file. */
+static void test_single_format_stem(void) {
     char path[512];
     struct osh_scoring_workspace *ws = NULL;
     struct osh_scoring_runtime rt;
 
+    /* Bare stem: the canonical extension is appended. */
     write_temp_detect(path, sizeof(path), "FileFormat TEXT");
     ASSERT_TRUE(osh_scoring_setup_from_path(path, NULL, &ws) == OSH_OK);
-
     memset(&rt, 0, sizeof(rt));
     ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == OSH_OK);
-
     ASSERT_TRUE(rt.noutputs == 1u);
-    ASSERT_TRUE(strcmp(rt.outputs[0].filename, "NB_msh") == 0);
+    ASSERT_TRUE(strcmp(rt.outputs[0].filename, "NB_msh.dat") == 0);
     ASSERT_TRUE(strcmp(rt.outputs[0].fileformat, "text") == 0);
+    osh_scoring_runtime_free(&rt);
+    osh_scoring_workspace_free(ws);
+    remove(path);
 
+    /* Canonical extension already present: unchanged. */
+    ws = NULL;
+    write_temp_detect_with_filename(path, sizeof(path), "idd.dat", "FileFormat TEXT");
+    ASSERT_TRUE(osh_scoring_setup_from_path(path, NULL, &ws) == OSH_OK);
+    memset(&rt, 0, sizeof(rt));
+    ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == OSH_OK);
+    ASSERT_TRUE(strcmp(rt.outputs[0].filename, "idd.dat") == 0);
+    osh_scoring_runtime_free(&rt);
+    osh_scoring_workspace_free(ws);
+    remove(path);
+
+    /* A recognised but non-canonical extension is replaced. */
+    ws = NULL;
+    write_temp_detect_with_filename(path, sizeof(path), "idd.txt", "FileFormat TEXT");
+    ASSERT_TRUE(osh_scoring_setup_from_path(path, NULL, &ws) == OSH_OK);
+    memset(&rt, 0, sizeof(rt));
+    ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == OSH_OK);
+    ASSERT_TRUE(strcmp(rt.outputs[0].filename, "idd.dat") == 0);
+    osh_scoring_runtime_free(&rt);
+    osh_scoring_workspace_free(ws);
+    remove(path);
+
+    /* No FileFormat line: default BDO, same stem rule. */
+    ws = NULL;
+    write_temp_detect_with_filename(path, sizeof(path), "dose.bdo", "");
+    ASSERT_TRUE(osh_scoring_setup_from_path(path, NULL, &ws) == OSH_OK);
+    memset(&rt, 0, sizeof(rt));
+    ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == OSH_OK);
+    ASSERT_TRUE(rt.noutputs == 1u);
+    ASSERT_TRUE(strcmp(rt.outputs[0].filename, "dose.bdo") == 0);
     osh_scoring_runtime_free(&rt);
     osh_scoring_workspace_free(ws);
     remove(path);
 }
 
-/* A per-target override on FileFormat is used verbatim for that target. */
-static void test_override_filenames(void) {
+/* Every word after FileFormat is a format keyword, so a typo is an error rather
+ * than a file silently named after the typo. */
+static void test_unknown_format_rejected(void) {
     char path[512];
     struct osh_scoring_workspace *ws = NULL;
     struct osh_scoring_runtime rt;
 
-    write_temp_detect(path, sizeof(path), "FileFormat TEXT legacy.out BDO run.bdo");
+    write_temp_detect(path, sizeof(path), "FileFormat TEXT BDX");
     ASSERT_TRUE(osh_scoring_setup_from_path(path, NULL, &ws) == OSH_OK);
 
     memset(&rt, 0, sizeof(rt));
-    ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == OSH_OK);
-
-    ASSERT_TRUE(rt.noutputs == 2u);
-    ASSERT_TRUE(strcmp(rt.outputs[0].filename, "legacy.out") == 0);
-    ASSERT_TRUE(strcmp(rt.outputs[1].filename, "run.bdo") == 0);
+    ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == OSH_ENOTSUP);
 
     osh_scoring_runtime_free(&rt);
     osh_scoring_workspace_free(ws);
@@ -303,14 +334,19 @@ static void test_partial_write_best_effort(void) {
     struct osh_scoring_runtime rt;
     enum osh_status rc;
 
-    /* Force the first target to fail portably: "." is a directory, so fopen()
-     * for writing fails the same way on POSIX and Windows. The second target must
-     * still be written. */
-    write_temp_detect(path, sizeof(path), "FileFormat TEXT . BDO ok_out.bdo");
+    write_temp_detect_with_filename(path, sizeof(path), "ok_out", "FileFormat TEXT BDO");
     ASSERT_TRUE(osh_scoring_setup_from_path(path, NULL, &ws) == OSH_OK);
 
     memset(&rt, 0, sizeof(rt));
     ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == OSH_OK);
+    ASSERT_TRUE(rt.noutputs == 2u);
+
+    /* Force the first (TEXT) target to fail portably: "." is a directory, so
+     * fopen() for writing fails the same way on POSIX and Windows.  The second
+     * (BDO) target must still be written. */
+    free(rt.outputs[0].filename);
+    rt.outputs[0].filename = strdup(".");
+    ASSERT_TRUE(rt.outputs[0].filename != NULL);
 
     remove("ok_out.bdo");
     rc = osh_scoring_save(ws, &rt, 10u);
@@ -454,8 +490,8 @@ int main(void) {
     test_memory_matches_single();
     test_fanout_shares_pages();
     test_derived_filenames();
-    test_single_format_verbatim();
-    test_override_filenames();
+    test_single_format_stem();
+    test_unknown_format_rejected();
     test_writes_all_files();
     test_partial_write_best_effort();
     test_collision_rejected();

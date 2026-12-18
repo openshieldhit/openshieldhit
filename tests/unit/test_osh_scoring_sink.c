@@ -22,8 +22,8 @@
 #include "test_assert.h"
 
 #define DETECT_PATH "osh_scoring_sink_detect.tmp"
-#define OUT0 "sink_out0.txt"
-#define OUT1 "sink_out1.txt"
+#define OUT0 "sink_out0.dat"
+#define OUT1 "sink_out1.dat"
 
 static char const *const DETECT_TEXT = "Geometry Mesh\n"
                                        "    Name G\n"

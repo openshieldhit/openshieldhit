@@ -157,16 +157,15 @@ struct osh_scoring_workspace {
  * BDO.  The page accumulators are compiled **once** regardless of how many
  * formats are requested — every requested format becomes a lightweight runtime
  * output sharing the same pages (see @ref osh_scoring_compile), so scoring memory
- * never grows with the number of formats.  When more than one format is
- * requested, `filename` is treated as a stem and a canonical extension is
- * appended per format; with a single format it is used verbatim.
+ * never grows with the number of formats.  `filename` is always a stem: a
+ * recognised trailing extension is stripped and the canonical extension of each
+ * format is appended (`.dat` TEXT, `.bdo` BDO, `.dcm` RTDOSE, `.svg` SVG).
  */
 struct osh_scoring_output_def {
-    char *filename;              /* Output file name (single format) or stem (multiple formats). */
-    char *geometry_name;         /* Referenced geometry name. */
-    char **fileformats;          /* Requested format keywords, lowercase (owned); empty = default BDO. */
-    char **fileformat_filenames; /* Optional per-format explicit filenames (owned); NULL => derive/use Filename. */
-    size_t nfileformats;         /* Number of requested output formats. */
+    char *filename;      /* Output file stem; the extension is derived per format. */
+    char *geometry_name; /* Referenced geometry name. */
+    char **fileformats;  /* Requested format keywords, lowercase (owned); empty = default BDO. */
+    size_t nfileformats; /* Number of requested output formats. */
     struct osh_scoring_page_def *pages;
     size_t npages;
 };

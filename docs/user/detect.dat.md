@@ -82,7 +82,7 @@ listing more than one keyword on the `FileFormat` line:
 
 ```text
 Output
-    Filename NB_msh          # a stem when several formats are listed
+    Filename NB_msh          # a name stem: the extension is added per format
     FileFormat TEXT BDO      # → NB_msh.dat  +  NB_msh.bdo
     Geo MyMesh
     Quantity Energy
@@ -95,41 +95,23 @@ scored arrays are shared, so **scoring memory does not grow with the number of
 formats** (two formats or ten, the accumulator memory is the same), and each
 history is deposited only once.
 
-File names:
+File names: **`Filename` is always a name stem.** A known extension
+(`.dat .txt .bdo .bdz .bin .dcm .svg`, any case) is dropped if present, then the
+canonical one is added per format: `.dat` (TEXT), `.bdo` (BDO), `.dcm` (RTDOSE),
+`.svg` (SVG).
 
-- **With one format, `Filename` is used as written** — so an existing input file
-  keeps working unchanged (`FileFormat TEXT` + `Filename NB_msh.dat` writes
-  `NB_msh.dat`).
-- **With several formats, `Filename` is a name stem.** A known extension
-  (`.dat .txt .bdo .bdz .bin .dcm .svg`) is dropped if present, then the matching
-  one is added per format: `.dat` (TEXT), `.bdo` (BDO), `.dcm` (RTDOSE), `.svg`
-  (SVG). So `Filename NB_msh` with `FileFormat TEXT BDO` writes `NB_msh.dat` and
+- `Filename NB_msh` with `FileFormat TEXT BDO` writes `NB_msh.dat` and
   `NB_msh.bdo`.
-
-#### Naming one target yourself
-
-To give one format a specific file name instead of the auto-generated one, write
-the name right after that format's keyword:
-
-```text
-Output
-    Filename NB_msh
-    FileFormat TEXT legacy.out BDO run.bdo   # → legacy.out  +  run.bdo
-    Geo MyMesh
-    Quantity Dose
-```
-
-- A recognised keyword (`TEXT/ASCII/TXT/DAT`, `BDO/BDO2019/BINARY/BIN`, `RTDOSE`,
-  `SVG`) starts a new target; a word that is *not* a keyword, right after a
-  format, is that format's file name (used as written, no extension added). At
-  most one name may follow each format.
-- You can mix your own names with auto-generated ones, and split the formats over
-  several `FileFormat` lines.
-- Two targets that end up with the same file name are rejected.
-- **Watch out:** since "not a keyword" means "a file name", a misspelled format
-  (`FileFormat TEXT BDX`) is quietly taken as a file named `BDX` for the TEXT
-  target, not reported as a bad format. (A file whose name is itself a format
-  keyword, such as `bdo`, cannot be written this way.)
+- A `Filename` that already has the canonical extension of its format is
+  unchanged: `Filename idd.dat` + `FileFormat TEXT` writes `idd.dat`, and
+  `Filename dose.bdo` with the default BDO format writes `dose.bdo`.
+- A non-canonical extension is replaced: `Filename idd.txt` + `FileFormat TEXT`
+  writes `idd.dat`.
+- Every word after `FileFormat` must be a format keyword (`TEXT/ASCII/TXT/DAT`,
+  `BDO/BDO2019/BINARY/BIN`, `RTDOSE`, `SVG`), so a misspelled format is reported
+  as an error. Formats may be split over several `FileFormat` lines.
+- Two formats that resolve to the same file (`FileFormat TEXT DAT`) are rejected.
+  To write a file under another name, rename it after the run.
 
 `RTDOSE` writes exactly **one** page (grid) into the `.dcm`, so which page it uses
 depends on how the block is written:
@@ -441,6 +423,7 @@ Settings
 
 Output
     Filename bragg.dat
+    FileFormat TEXT
     Geo MyDepthDoseCurve
     Quantity Dose withErr
 ```
