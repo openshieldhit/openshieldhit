@@ -1,0 +1,4 @@
+# The LOADDEDX table starts at 0.1 MeV/u, above emin = 0.025 MeV/u: one warning (#356).
+Material Water
+    ICRU 276
+    LOADDEDX Water_from_100keV.txt

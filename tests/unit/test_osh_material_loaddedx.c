@@ -9,7 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "apps/osh/osh_app_osh.h"
 #include "apps/osh/osh_material_loaddedx.h"
+#include "openshieldhit/diag.h"
+#include "openshieldhit/material.h"
 #include "openshieldhit/status.h"
 
 #define FTOL 1e-5
@@ -129,10 +132,46 @@ static void test_load_extended_contiguous_columns(void) {
     osh_material_loaddedx_table_free(&table);
 }
 
+/* Diagnostics sink that counts warnings. */
+static void
+count_warnings(void *user, int level, char const *file, int line, char const *function, char const *message) {
+    (void) file;
+    (void) line;
+    (void) function;
+    (void) message;
+    if (level == OSH_DIAG_LEVEL_WARN) {
+        (*(int *) user)++;
+    }
+}
+
+static int setup_and_count_warnings(char const *fname) {
+    char path[1024];
+    struct osh_material_workspace *wm = NULL;
+    struct osh_diag_sink diag;
+    int nwarn = 0;
+
+    diag.emit = count_warnings;
+    diag.user = &nwarn;
+    diag.min_level = OSH_DIAG_LEVEL_WARN;
+    snprintf(path, sizeof(path), "%s/tests/fixtures/loaddedx_emin/%s", OSH_PROJECT_SOURCE_DIR, fname);
+    ASSERT_TRUE(osh_material_setup_from_path(path, &diag, &wm) == OSH_OK);
+    ASSERT_TRUE(wm != NULL);
+    osh_material_workspace_free(wm);
+    return nwarn;
+}
+
+/* A LOADDEDX table that starts above emin warns exactly once; one that
+ * reaches emin does not (#356). */
+static void test_warn_when_curve_misses_emin(void) {
+    ASSERT_TRUE(setup_and_count_warnings("mat_short.dat") == 1);
+    ASSERT_TRUE(setup_and_count_warnings("mat_full.dat") == 0);
+}
+
 int main(void) {
     test_load_lucite_numeric_only();
     test_load_water_with_comment_header();
     test_all_fixture_grids_match();
     test_load_extended_contiguous_columns();
+    test_warn_when_curve_misses_emin();
     return 0;
 }

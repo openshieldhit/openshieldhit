@@ -10,6 +10,7 @@
 #include "common/osh_diag.h"
 #include "common/osh_file.h"
 #include "common/osh_readline.h"
+#include "material/runtime/osh_material_runtime.h"
 #include "voxel/osh_voxel_hu_lut.h"
 
 static enum osh_status parse_density(struct osh_diag_sink const *diag,
@@ -514,6 +515,20 @@ static enum osh_status parse_loaddedx(struct osh_diag_sink const *diag,
                    table.nprojectiles,
                    table.energy_grid[0],
                    table.energy_grid[table.nenergy - 1u]);
+    /* All columns share one energy grid, so one check covers every projectile.
+     * Below its first energy the compile step holds the first value flat down
+     * to emin. The relative 1e-6 keeps a table that starts at emin, up to
+     * rounding in the file, from warning (DEVELOPER.md §7.4). */
+    if (table.energy_grid[0] > OSH_MATERIAL_RUNTIME_EMIN * (1.0 + 1e-6)) {
+        OSH_DIAG_WARNF(diag,
+                       "LOADDEDX: material '%s': %s starts at %.6g MeV/u, above the stopping-power table floor "
+                       "emin = %.6g MeV/u. Its first value is held constant down to emin, which affects the "
+                       "low-energy stopping power, the residual range and the point-deposit DLET/TLET",
+                       mat->name,
+                       resolved_path,
+                       table.energy_grid[0],
+                       OSH_MATERIAL_RUNTIME_EMIN);
+    }
     free(resolved_path);
 
     osh_material_dedx_clear(mat);
