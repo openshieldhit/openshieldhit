@@ -114,7 +114,12 @@ The module is split like `scat` (dispatcher + per-model files):
   correct distribution.  The dispatcher forms the Vavilov parameter
   `κ = ξ / E_max` at the step mid-point and auto-selects: Gaussian (κ ≥ 10),
   Vavilov (0.01 ≤ κ < 10), or Landau (κ < 0.01), applying the mean-preserving
-  loss fluctuation `ΔE = ξ·(λ − λ̄)`.  The reduced variable `λ` comes from a
+  loss fluctuation `ΔE = ξ·(λ − ⟨λ⟩)`, where `⟨λ⟩` is the mean of the sampler
+  actually used (`osh_physics_strag_dlambda_log`).  This is not the analytic
+  Vavilov mean `λ̄`: the samplers clamp the uniform deviate, and the Landau mean
+  is infinite, so subtracting `λ̄` biased the mean loss (#344).  In the Landau
+  branch the loss peak is therefore shifted by `(λ̄ − ⟨λ⟩)·ξ` (a known
+  stopgap).  The reduced variable `λ` comes from a
   fast inverse-CDF sampler (pole-free polynomial in a transformed uniform
   deviate, coefficients Chebyshev-expanded in (κ, β²)).  Those coefficients are
   OpenShieldHIT-specific, fit to the exact Vavilov / DENLAN-Landau

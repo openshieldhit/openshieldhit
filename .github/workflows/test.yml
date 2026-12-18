@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             build_examples: ON
           - os: windows-latest
             build_examples: OFF
@@ -111,10 +111,10 @@ jobs:
       matrix:
         include:
           - name: linux-gcc
-            os: ubuntu-latest
+            os: ubuntu-24.04
             cc: gcc
           - name: linux-clang
-            os: ubuntu-latest
+            os: ubuntu-24.04
             cc: clang
           - name: macos-clang
             os: macos-latest
@@ -144,7 +144,7 @@ jobs:
     # (libclang_rt.*), so the sanitizer link step fails without them. GCC bundles
     # its runtimes and macOS gets them from the Xcode toolchain, so this is
     # Linux-Clang only. The package version is derived from the clang in PATH so
-    # it tracks whatever ubuntu-latest ships; apt install is a no-op if already
+    # it tracks whatever the pinned Ubuntu image ships; apt install is a no-op if already
     # present.
     - name: Install Clang sanitizer runtime
       if: matrix.name == 'linux-clang'

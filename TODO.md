@@ -46,6 +46,18 @@
       Vavilov / Landau <0.01) wired into ion step.  Validated vs SH12A: distal
       80–20% fluence falloff width 0.4522 vs 0.4533 cm (0.2%); DLET at matched
       fluence within ~2%.  STRAGG 0/1 byte-identical.  No GEANT3/Thomsen numbers.
+- [x] STRAGG 2 mean preservation ([#344]) — Landau and Vavilov subtract their
+      sampler means ⟨λ⟩, integrated in double precision by `tools/vavilov_fit`.
+      The Vavilov runtime's single-precision transform leaves a residual of about
+      10⁻⁷ ξ before exit-energy clipping. Subtracting the analytic λ̄ previously
+      biased the Landau branch (κ < 0.01) by up to +2.7 ξ.
+      Stopgap: the Landau loss peak is shifted by (λ̄ − ⟨λ⟩_Landau)·ξ (−1.7 ξ at
+      κ = 0.0099); to be replaced by a κ-truncated Landau (u → u·u_max(κ, β²)).
+- [x] Vavilov κ-band gaps ([#343]) — λ was independent of κ for κ ∈ (0.072,
+      0.1) and (0.72, 1.0) (centring offset |⟨λ⟩ − λ̄| ≈ 0.34 there).  Now five
+      κ-bands share their boundary nodes and are fitted jointly with exact
+      continuity constraints; worst fixture |Δλ| 0.20 → 0.13 (gap κ included),
+      unit tests for continuity at every band edge.
 - [ ] Profile STRAGG 2 Vavilov overhead on the straggling benchmark ([#211]); current
       20k-history timing is still ~2x faster than SH12A, but OSH's relative
       STRAGG 2 cost over STRAGG 0 is larger.  Check
@@ -171,5 +183,7 @@ Positioning in `osh_sim` (manual / current design):
 [#195]: https://github.com/openshieldhit/openshieldhit/issues/195
 [#207]: https://github.com/openshieldhit/openshieldhit/pull/207
 [#211]: https://github.com/openshieldhit/openshieldhit/issues/211
+[#343]: https://github.com/openshieldhit/openshieldhit/issues/343
+[#344]: https://github.com/openshieldhit/openshieldhit/issues/344
 [#230]: https://github.com/openshieldhit/openshieldhit/issues/230
 [#328]: https://github.com/openshieldhit/openshieldhit/issues/328

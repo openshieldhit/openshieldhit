@@ -19,8 +19,6 @@
 #include "physics/atomic/osh_physics_scat.h"
 #include "physics/atomic/osh_physics_scat_highland.h"
 #include "physics/atomic/osh_physics_strag.h"
-#include "physics/atomic/osh_physics_strag_landau.h"
-#include "physics/atomic/osh_physics_strag_vavilov.h"
 #include "physics/nuclear/osh_nuclear_handler.h"
 #include "physics/nuclear/osh_nuclear_tripathi.h"
 #include "random/osh_rng.h"
@@ -931,8 +929,7 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
     double xi;             /* Vavilov/Landau width parameter ξ [MeV]                  */
     double e_max;          /* maximum energy transfer to a target electron E_max [MeV] */
     double kappa;          /* Vavilov parameter κ = ξ / E_max (regime selector)       */
-    double log_kappa;      /* Natural logarithm of κ, shared by Vavilov λ and λ̄      */
-    double lam;            /* sampled reduced Vavilov/Landau variable λ               */
+    double log_kappa;      /* natural logarithm of κ, for the λ-sampler dispatch      */
     double u;              /* uniform deviate feeding the inverse-CDF sampler         */
 
     ctx->ds_gcm2 = ctx->rho * ctx->step_len;
@@ -964,7 +961,8 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
      * STRAGG 1 (Gaussian): always Bohr Gaussian.
      * STRAGG 2 (Vavilov):  auto-dispatch by κ = ξ/E_max — Gaussian (κ ≥ 10),
      *                      Vavilov (0.01 ≤ κ < 10), or Landau (κ < 0.01), with
-     *                      ΔE_loss = ξ·(λ − λ̄) from the sampled reduced variable. */
+     *                      ΔE_loss = ξ·(λ − ⟨λ⟩) from the sampled reduced variable
+     *                      (see osh_physics_strag_dlambda_log). */
     if (ctx->enable_straggling) {
         e_mid = 0.5 * (ctx->e0 + ctx->exit_energy);
         z_eff = osh_physics_bethe_z_eff(e_mid / ctx->a_proj, (double) ctx->part->z, ctx->a_proj, ctx->mat_z_mean);
@@ -981,10 +979,8 @@ static void ion_step_energy_and_straggling(struct ion_step_ctx *ctx,
             } else {
                 log_kappa = log(kappa);
                 u = osh_rng_double(rng);
-                lam = (kappa >= OSH_STRAG_KAPPA_LANDAU) ? osh_physics_strag_vavilov_lambda_log(log_kappa, beta2, u)
-                                                        : osh_physics_strag_landau_lambda(u);
                 /* Mean-preserving loss fluctuation; more loss lowers the exit energy. */
-                delta = -xi * (lam - osh_physics_strag_lambda_bar_log(log_kappa, beta2));
+                delta = -xi * osh_physics_strag_dlambda_log(log_kappa, beta2, u);
             }
         } else {
             sigma_strag = osh_physics_strag_sigma(z_eff, ctx->mat_z_over_a, ctx->ds_gcm2, beta2);
