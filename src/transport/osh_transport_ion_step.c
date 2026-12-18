@@ -48,23 +48,31 @@
 /*
  * Maximum lateral displacement built up within one substep [cm].
  *
- * A substep is modelled as a straight leg plus a single deflection — at a
- * random hinge, or (boundary-limited steps) at the step end — so the modelled
- * trajectory can deviate transversally from the true random walk by up to
- * θ₀(s)·s anywhere strictly inside the step.  Capping the step so that
- * θ₀(s)·s ≤ this value bounds that deviation everywhere, which is what lets a
- * detect.dat scoring surface placed strictly inside one homogeneous zone see
- * the scattering accumulated upstream of it (issue #325); without the cap a
- * long low-density zone is crossed in one boundary-limited step and every
- * scorer inside it records an unscattered pencil beam.
+ * A substep is modelled as a straight leg plus a single deflection, at a
+ * random hinge or (boundary-limited steps) at the step end.  Its lateral
+ * deviation from the true random walk inside the step is of order θ₀(s)·s
+ * (a 1σ scale, not a hard bound).  Capping the step so that θ₀(s)·s ≤ this
+ * value makes long, low-density zones (metre-scale air paths) be crossed in
+ * many substeps instead of one, so MCS is resolved along the path (issue #325).
  *
- * 0.2 mm is a fraction of a typical scoring bin.  The cap only binds where a
- * step would otherwise be long *and* scattering non-negligible (metre-scale
- * air paths): in condensed media DELTAE/DEMIN and the zone/voxel boundaries
- * already force much shorter steps, so it costs nothing there (verified: the
- * tests/reference water IDD decks take the same number of steps with and
- * without the cap).  With MSCAT 1 the random hinge is exactly additive, so
- * shrinking the cap further leaves the scored profile unchanged.
+ * The cap is a transport accuracy setting: it controls the *shape* of the
+ * lateral distribution, which a few hinges per track reproduce poorly.
+ * Bielajew & Salvat (2001, Figs. 8-13) show that a single-step distribution
+ * differs manifestly from the analog one, that the artefacts disappear at four
+ * or more steps, and that with ~10 steps per trajectory any difference is
+ * hardly visible; PENELOPE's guidance is likewise smax ≲ 1/10 of the body
+ * thickness.  At 0.2 mm, a 70 MeV proton in air takes ~15 cm per substep, so
+ * 2 m of air gets ~13 hinges.
+ *
+ * The cap only binds where a step would otherwise be long *and* scattering is
+ * non-negligible: in condensed media DELTAE/DEMIN and the zone/voxel
+ * boundaries already force much shorter steps (the tests/reference water IDD
+ * decks are bit-identical with and without it).
+ *
+ * References:
+ * Bielajew AF, Salvat F. Improved electron transport mechanics in the
+ * PENELOPE Monte-Carlo model. Nucl Instrum Methods B. 2001;173(3):332-343.
+ * doi:10.1016/S0168-583X(00)00363-3.
  */
 #define OSH_TRANSPORT_MCS_LATERAL_MAX_CM 0.02
 
@@ -833,12 +841,14 @@ static void ion_step_length(struct ion_step_ctx *ctx,
  * direction there, then clip the post-hinge leg against the zone boundary in
  * the scattered direction.  The actual track length is h + tail_len.
  *
- * The random-hinge method avoids the parallel-boundary pathology of applying
- * MCS only at the step endpoint and distributes the deflection along the step.
+ * The random-hinge method (Fernández-Varea et al. 1993) avoids the
+ * parallel-boundary pathology of applying MCS only at the step endpoint and
+ * distributes the deflection along the step.
  *
  * @par References
- * Fippel M, Soukup M. A Monte Carlo dose calculation algorithm for proton
- * therapy. Med Phys. 2004;31(8):2263-2273. doi:10.1118/1.1769631.
+ * Fernández-Varea JM, Mayol R, Baró J, Salvat F. On the theory and simulation
+ * of multiple elastic scattering of electrons. Nucl Instrum Methods B.
+ * 1993;73(4):447-473. doi:10.1016/0168-583X(93)95827-R.
  */
 static enum osh_status ion_step_hinge_and_scatter(struct ion_step_ctx *ctx,
                                                   struct osh_particle_pool *pool,

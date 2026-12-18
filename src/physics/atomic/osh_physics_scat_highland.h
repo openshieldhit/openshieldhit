@@ -61,11 +61,10 @@ double osh_physics_highland_s_theta(
  * @details
  * The stepper models one substep as a straight leg plus a single deflection
  * (at a random hinge, or at the step end for boundary-limited steps), so the
- * modelled trajectory can miss the true random walk by up to theta0(s)*s in
- * the transverse direction anywhere inside the step.  Capping the step length
- * therefore caps that error, which is what makes scoring surfaces placed
- * strictly inside a homogeneous zone see multiple scattering at all (issue
- * #325).
+ * modelled trajectory deviates from the true random walk by of order
+ * theta0(s)*s in the transverse direction inside the step.  Capping the step
+ * length therefore limits that deviation and resolves MCS along long,
+ * low-density zones (issue #325).
  *
  * With the log correction evaluated at the macroscopic path scale, theta0
  * grows as sqrt(s), so theta0(s)*s = A*s^(3/2) with A = theta0(1 cm) and the
