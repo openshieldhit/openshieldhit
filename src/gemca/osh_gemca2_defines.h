@@ -65,12 +65,14 @@
 #define OSH_GEMCA_SURF_CYLZ 3      /* inifinte cylinder along Z, defined as a circle in 2D x-y plane */
 #define OSH_GEMCA_SURF_ELLZ 4      /* infinite elliptical cylinder along Z, defined as an elliplse in 2D x-y plane */
 #define OSH_GEMCA_SURF_CONE 5      /* inifinite cone surface */
-#define OSH_GEMCA_SURF_PLANEX 6    /* a YZ plane, defined by Ax - D = 0 */
-#define OSH_GEMCA_SURF_PLANEY 7    /* a XZ plane, defined by By - D = 0 */
-#define OSH_GEMCA_SURF_PLANEZ 8    /* a XY plane, defined by Cz - D = 0 */
-#define OSH_GEMCA_SURF_PLANE 9     /* a plane arbitrary oriented and located in space, Ax + Bx + Cz - D = 0 */
+#define OSH_GEMCA_SURF_PLANEX 6    /* a YZ plane, f = A*x + D */
+#define OSH_GEMCA_SURF_PLANEY 7    /* a XZ plane, f = B*y + D */
+#define OSH_GEMCA_SURF_PLANEZ 8    /* a XY plane, f = C*z + D */
+#define OSH_GEMCA_SURF_PLANE 9     /* an arbitrarily oriented plane, f = A*x + B*y + C*z + D */
 
-#define OSH_GEMCA_SURF_POSITIVE 1 /* s->sign in positve direction, i.e. normal vector points into the body */
-#define OSH_GEMCA_SURF_NEGATIVE 0 /* s->sign in negtive direction, i.e. normal vector points outside the body */
+/* Sign convention for every surface: a surface function f(x) is set up so that
+ * a point is inside the body where f < 0 and outside where f > 0.  The normal
+ * grad f therefore points out of the body.  For the planes, f = A*x + D with A
+ * the outward normal component (A = -1 at a lower bound, +1 at an upper bound). */
 
 #endif /* _OSH_GEMCA2_DEFINES */
