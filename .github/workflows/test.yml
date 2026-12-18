@@ -97,10 +97,11 @@ jobs:
   # `asan` preset (Debug + -fsanitize=address,undefined) and runs the full ctest
   # suite instrumented, so memory-safety bugs (heap/stack buffer overflow,
   # use-after-free, use-after-scope) and undefined behaviour fail CI instead of
-  # silently passing the plain -Og debug build.  Runs across three GCC/Clang
-  # toolchains — Linux GCC, Linux Clang, and macOS Apple Clang — because the two
-  # sanitizer implementations and the two platform ABIs each catch a slightly
-  # different set of bugs (allocator quirks, alignment/UB Apple Clang flags).
+  # silently passing the plain -Og debug build.  Runs on Linux GCC and Linux
+  # Clang, whose sanitizer implementations differ slightly.  There is no macOS
+  # leg: Apple Clang shares the Clang runtimes, LeakSanitizer is unsupported
+  # there, the macOS build-and-test job already covers the platform, and the
+  # scarce macOS runners kept the job queued for long stretches.
   # Windows/MSVC ASan (ASan-only, no UBSan) is tracked as a follow-up; the
   # Debug/Release jobs above still cover the MSVC build.
   sanitizers:
@@ -113,23 +114,16 @@ jobs:
           - name: linux-gcc
             os: ubuntu-24.04
             cc: gcc
-            detect_leaks: 1
           - name: linux-clang
             os: ubuntu-24.04
             cc: clang
-            detect_leaks: 1
-          - name: macos-clang
-            os: macos-latest
-            cc: clang
-            detect_leaks: 0
     env:
       # The `asan` preset pins no toolchain, so pick the compiler per matrix leg.
       CC: ${{ matrix.cc }}
-      # LeakSanitizer runs on the Linux legs: the suite is leak-free since the
-      # GEMCA teardown fix (#323), so a new leak fails CI.  It is unsupported on
-      # macOS, hence detect_leaks=0 there.  abort_on_error and halt_on_error turn
-      # a sanitizer report into a non-zero exit so ctest fails.
-      ASAN_OPTIONS: detect_leaks=${{ matrix.detect_leaks }}:abort_on_error=1
+      # LeakSanitizer is on: the suite is leak-free since the GEMCA teardown fix
+      # (#323), so a new leak fails CI.  abort_on_error and halt_on_error turn a
+      # sanitizer report into a non-zero exit so ctest fails.
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
     - name: Checkout code
