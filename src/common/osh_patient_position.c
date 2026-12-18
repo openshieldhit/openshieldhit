@@ -2,6 +2,9 @@
 
 #include <string.h>
 
+#include "common/osh_const.h"
+#include "common/osh_vect.h"
+
 /**
  * @brief Fill the base rotation matrix for a given IEC 61217 patient position.
  *
@@ -178,4 +181,39 @@ enum osh_patient_position osh_patient_position_from_str(char const *s) {
         return OSH_PP_FFDR;
     }
     return OSH_PP_UNKNOWN;
+}
+
+void osh_patient_position_ct_tmatrix(double const *a, int na, double tm[16]) {
+    double tb[3][3];
+    double gantry_angle;
+    double couch_angle;
+    enum osh_patient_position pp;
+    int i;
+    int j;
+
+    gantry_angle = (a[9] / 180.0) * OSH_M_PI;
+    couch_angle = (a[10] / 180.0) * OSH_M_PI;
+
+    /* Old geo.dat files produced only 17 VOX arguments: fall back to HFS. */
+    pp = OSH_PP_HFS;
+    if (na >= 18) {
+        pp = (enum osh_patient_position)(int) a[17];
+    }
+    osh_patient_position_base_rotation(pp, tb);
+
+    for (i = 0; i < 3; i++) {
+        osh_vect_rot_z(-couch_angle, tb[i]); /* IEC couch: CCW from above; rot_z is CW, so negate */
+        osh_vect_rot_y(gantry_angle, tb[i]); /* IEC gantry: swings in sagittal plane (universe Y) */
+    }
+
+    for (j = 0; j < 3; j++) {
+        for (i = 0; i < 3; i++) {
+            tm[(j * 4) + i] = tb[j][i];
+        }
+        tm[(j * 4) + 3] = -((a[11] * tb[j][0]) + (a[12] * tb[j][1]) + (a[13] * tb[j][2]));
+    }
+    tm[12] = 0.0;
+    tm[13] = 0.0;
+    tm[14] = 0.0;
+    tm[15] = 1.0;
 }
