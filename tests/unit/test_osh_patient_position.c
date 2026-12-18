@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 #include "common/osh_patient_position.h"
+#include "common/osh_vect.h"
 #include "test_assert.h"
 
 static void test_from_str_all_positions(void);
@@ -11,6 +12,7 @@ static void test_from_str_invalid(void);
 static void test_base_rotation_values(void);
 static void test_base_rotation_orthonormal(void);
 static void test_base_rotation_default_fallback(void);
+static void test_ct_tmatrix(void);
 
 static int nearly(double a, double b) {
     return fabs(a - b) < 1e-12;
@@ -46,6 +48,7 @@ int main(void) {
     test_base_rotation_values();
     test_base_rotation_orthonormal();
     test_base_rotation_default_fallback();
+    test_ct_tmatrix();
     return 0;
 }
 
@@ -160,4 +163,50 @@ static void test_base_rotation_default_fallback(void) {
     for (i = 0; i < 3; i++)
         for (j = 0; j < 3; j++)
             ASSERT_TRUE(nearly(tb_fallback[i][j], tb_hfs[i][j]));
+}
+
+/* osh_patient_position_ct_tmatrix() is the one CT matrix shared by transport
+ * and scoring (#338). The CT corner t_corner must map to the local origin;
+ * with the old scoring sign it landed at 2 M t_corner instead. */
+static void test_ct_tmatrix(void) {
+    double a[18] = {0};
+    double tm[16];
+    double out[3];
+    double p[3];
+    double rows[3][3];
+    int i;
+    int j;
+
+    /* Rotated and translated: gantry 90, couch 30, HFS. */
+    a[9] = 90.0;
+    a[10] = 30.0;
+    a[11] = -3.0;
+    a[12] = 12.5;
+    a[13] = 7.0;
+    a[17] = (double) OSH_PP_HFS;
+    osh_patient_position_ct_tmatrix(a, 18, tm);
+
+    osh_vect_trans_point(&a[11], out, tm);
+    ASSERT_TRUE(nearly(out[0], 0.0) && nearly(out[1], 0.0) && nearly(out[2], 0.0));
+
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            rows[i][j] = tm[(i * 4) + j];
+        }
+    }
+    assert_proper_rotation(rows);
+    ASSERT_TRUE(nearly(tm[12], 0.0) && nearly(tm[13], 0.0) && nearly(tm[14], 0.0) && nearly(tm[15], 1.0));
+
+    /* No rotation, HFS: one cm cranial (universe +y) from the corner is one cm
+     * along DICOM z (superior), and na < 18 falls back to HFS. */
+    a[9] = 0.0;
+    a[10] = 0.0;
+    osh_patient_position_ct_tmatrix(a, 14, tm);
+    p[0] = a[11];
+    p[1] = a[12] + 1.0;
+    p[2] = a[13];
+    osh_vect_trans_point(p, out, tm);
+    ASSERT_TRUE(nearly(out[0], 0.0) && nearly(out[1], 0.0) && nearly(out[2], 1.0));
+
+    printf("test_ct_tmatrix passed\n");
 }

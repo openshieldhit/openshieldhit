@@ -18,7 +18,6 @@
 #include "common/osh_patient_position.h"
 #include "common/osh_sysinfo.h"
 #include "common/osh_time.h"
-#include "common/osh_vect.h"
 #include "openshieldhit/const.h"
 #include "openshieldhit/dicom.h"
 #include "openshieldhit/geometry.h"
@@ -756,69 +755,6 @@ run_geo_append_axis(struct osh_scoring_geometry_def *geo, char const *label, dou
 }
 
 /**
- * @brief Reconstruct the universe→local affine transform for a VOX body.
- *
- * @details
- * Mirrors the _setup_vox() calculation exactly, using the public body arguments:
- *   a[9]  = gantry angle [deg]
- *   a[10] = couch angle [deg]
- *   a[11..13] = universe position of local voxel-corner (x0,y0,z0) [cm]
- *   a[17] = patient position code (enum osh_patient_position; present when na >= 18)
- *
- * The transform chain is identical to _setup_vox():
- *   1. Base rotation from patient position (IEC 61217 DICOM→universe mapping).
- *   2. Couch rotation around universe Z (vertical axis per IEC 61217).
- *   3. Gantry rotation around universe Y (sagittal-plane axis per IEC 61217).
- *
- * This function is used by run_setup_voxel_scoring() to reconstruct the body
- * transform for RTDOSE/DicomCT scoring geometries after parsing is complete.
- *
- * @param[in]  b  VOX body with na >= 14; a[17] read when na >= 18.
- * @param[out] t  Receives the 4x4 row-major transform (same layout as body->t).
- */
-static void _vox_body_build_transform(struct osh_geometry_body const *b, double t[16]) {
-    double tb[3][3];
-    double gantry_rad;
-    double couch_rad;
-    double tx;
-    double ty;
-    double tz;
-    enum osh_patient_position pp;
-    int i;
-    int j;
-
-    gantry_rad = b->a[9] * OSH_M_PI_180;
-    couch_rad = b->a[10] * OSH_M_PI_180;
-    tx = b->a[11];
-    ty = b->a[12];
-    tz = b->a[13];
-
-    /* Read patient position from a[17] (present when na >= 18); fall back to
-     * HFS for old geo.dat files that produced only 17 arguments. */
-    pp = (b->na >= 18) ? (enum osh_patient_position)(int) b->a[17] : OSH_PP_HFS;
-    osh_patient_position_base_rotation(pp, tb);
-
-    /* Apply couch then gantry rotations (IEC 61217 axis convention).
-     * Must match _setup_vox() exactly to keep this reconstruction correct. */
-    for (i = 0; i < 3; i++) {
-        osh_vect_rot_z(-couch_rad, tb[i]); /* IEC couch: CCW from above; rot_z is CW, so negate */
-        osh_vect_rot_y(gantry_rad, tb[i]); /* IEC gantry: around universe Y (cranial-caudal) */
-    }
-    /* FIXME: the translation column here has the opposite sign to the one
-     * _setup_vox() writes into body->t, although the rotation rows match.  The
-     * two therefore disagree whenever a[11..13] != 0, putting the CT scoring
-     * grid 2 * M * t_vec away from the transport geometry.  Not corrected here
-     * because it moves scored CT/RTDOSE bins and needs validation against a
-     * deck. */
-    for (j = 0; j < 3; j++) {
-        for (i = 0; i < 3; i++) {
-            t[j * 4 + i] = tb[j][i];
-        }
-        t[j * 4 + 3] = tx * tb[j][0] + ty * tb[j][1] + tz * tb[j][2];
-    }
-}
-
-/**
  * @brief Resolve voxel scoring geometry against the parsed geometry workspace.
  *
  * @details
@@ -895,7 +831,8 @@ static enum osh_status run_setup_voxel_scoring(struct osh_geometry_workspace con
             offset_x = geom->bodies[i].a[14];
             offset_y = geom->bodies[i].a[15];
             offset_z = geom->bodies[i].a[16];
-            _vox_body_build_transform(&geom->bodies[i], ct_t);
+            /* The same matrix _setup_vox() gives the transport body (#338). */
+            osh_patient_position_ct_tmatrix(geom->bodies[i].a, geom->bodies[i].na, ct_t);
             /* Patient position base rotation is always non-trivial: any DCM
              * body with a patient position code always introduces a rotation. */
             ct_has_rotation = 1;

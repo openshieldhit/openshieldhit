@@ -181,6 +181,30 @@ enum osh_patient_position osh_patient_position_from_str(char const *s);
  */
 void osh_patient_position_base_rotation(enum osh_patient_position pp, double tb[3][3]);
 
+/**
+ * @brief Build the UNIVERSE --> CT-local matrix of a VOX body from its parameters.
+ *
+ * @details The single source for this matrix: GEMCA's VOX setup uses it for
+ * transport, and the DicomCT/RTDOSE scoring setup for the scoring grid, so the
+ * two cannot disagree (#338). From the VOX parameters @p a:
+ *   a[9], a[10]   gantry and couch angle [deg]
+ *   a[11..13]     t_corner: UNIVERSE position of the CT voxel-grid corner [cm]
+ *   a[17]         patient position code (HFS when na < 18)
+ *
+ * Rows of the 3x3 part are the CT-local axes in UNIVERSE: the patient-position
+ * base rotation tb, with each row rotated by the couch angle about universe Z
+ * (IEC: CCW from above, so osh_vect_rot_z gets the negated angle) and then the
+ * gantry angle about universe Y. The order matters. The translation column is
+ * -tb[i].t_corner, so the standard affine rule p_local = M p + t evaluates
+ *   p_local = tb (p_universe - t_corner)
+ * and t_corner maps to the local origin.
+ *
+ * @param[in] a - VOX body parameters, at least 14
+ * @param[in] na - number of entries in @p a
+ * @param[out] tm[16] - row-major 4x4 transformation matrix
+ */
+void osh_patient_position_ct_tmatrix(double const *a, int na, double tm[16]);
+
 #ifdef __cplusplus
 }
 #endif

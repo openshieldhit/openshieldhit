@@ -497,19 +497,6 @@ static enum osh_status _setup_vox(struct body *b) {
 
     int const nsurfs = 6;
     struct surface *sf; /* temporary surface */
-    /* tb[3][3]: base rotation matrix encoding the patient position.
-     * Row i = DICOM axis i expressed in universe coordinates.
-     * Filled by osh_patient_position_base_rotation() below; declared here
-     * per C90-style declaration-at-top-of-block rule. */
-    double tb[3][3];
-    /* Patient position code: read from a[17] if present; default to HFS.
-     * The DCM parser always writes 18 args (na >= 18), but old geo.dat files
-     * produced 17 args and implicitly assumed HFS — defaulting to HFS keeps
-     * those files working unchanged. */
-    enum osh_patient_position pp;
-
-    double couch_angle;
-    double gantry_angle;
     double x0;
     double y0;
     double z0;
@@ -527,12 +514,6 @@ static enum osh_status _setup_vox(struct body *b) {
     double y_max;
     double z_min;
     double z_max;
-    double tx_cm;
-    double ty_cm;
-    double tz_cm;
-
-    int i;
-    int j;
 
     /* First 14 VOX arguments are mandatory; extra args beyond 14 are ignored. */
     if (b->na < OSH_GEMCA_NARGS_VOX) {
@@ -555,11 +536,6 @@ static enum osh_status _setup_vox(struct body *b) {
     nx = (size_t) b->a[6];
     ny = (size_t) b->a[7];
     nz = (size_t) b->a[8];
-    gantry_angle = (b->a[9] / 180.0) * OSH_M_PI;
-    couch_angle = (b->a[10] / 180.0) * OSH_M_PI;
-    tx_cm = b->a[11];
-    ty_cm = b->a[12];
-    tz_cm = b->a[13];
 
     x_min = x0;
     y_min = y0;
@@ -580,50 +556,12 @@ static enum osh_status _setup_vox(struct body *b) {
     b->ct_grid.tile_order = OSH_VOXEL_LAYOUT_DEFAULT;
 
     /* ----------- Setup translation matrix */
-    /* b->t maps universe -> voxel-local (BZALIGN). Translation terms are set
-     * so the local voxel-corner (x0,y0,z0) is placed at tx/ty/tz in universe. */
+    /* b->t maps universe -> voxel-local (BZALIGN): p_local = tb (p_universe - t_corner),
+     * with tb the patient-position base rotation followed by couch and gantry
+     * (IEC 61217). Built by the same function the DicomCT/RTDOSE scoring setup
+     * uses, so transport and scoring place the CT grid identically (#338). */
     b->coord = OSH_COORD_BZALIGN;
-
-    /* FULL TRANSFORM CHAIN (IEC 61217):
-     *
-     * Step 1: Base rotation (patient position on the table).
-     *   tb encodes how DICOM LPS axes relate to the IEC universe axes.
-     *   tb[i] = DICOM axis i in universe coords; DICOM[i] = tb[i] . p_universe.
-     *   This is set by osh_patient_position_base_rotation() and captures the
-     *   patient orientation (e.g. HFS: DICOM X = universe X, DICOM Z = universe Y).
-     *
-     * Step 2: Couch rotation around universe Z (vertical axis).
-     *   IEC 61217 positive couch angle = CCW from above (+Z). osh_vect_rot_z
-     *   is CW (Rz(-alpha)), so the couch angle is negated at the call site.
-     *
-     * Step 3: Gantry rotation around universe Y (cranial-caudal axis).
-     *   The IEC gantry swings in the sagittal plane (anterior-posterior vs
-     *   superior-inferior), which is a rotation around the cranial axis = universe Y.
-     *   osh_vect_rot_y applies this rotation.
-     *
-     * Order matters: base first, then couch, then gantry (each row of tb is
-     * rotated sequentially), as does the axis each maps to -- swapping rot_y
-     * and rot_z here is wrong for any non-zero angle. */
-    pp = (b->na >= 18) ? (enum osh_patient_position)(int) b->a[17] : OSH_PP_HFS;
-    osh_patient_position_base_rotation(pp, tb);
-
-    for (i = 0; i < 3; i++) {
-        osh_vect_rot_z(-couch_angle, tb[i]); /* IEC couch: CCW from above; rot_z is CW, so negate */
-        osh_vect_rot_y(gantry_angle, tb[i]); /* IEC gantry: swings in sagittal plane (universe Y) */
-    }
-
-    /* copy transposed matrix into translation matrix */
-    for (i = 0; i < 3; i++) {
-        for (j = 0; j < 3; j++) {
-            b->t[(j * 4) + i] = tb[j][i]; /* remember; t is a 4x4 matrix */
-        }
-    }
-
-    /* osh_ray_transform computes p_local[i] = sum_k p_universe[k]*tb[i][k] + t[i*4+3].
-     * For this to equal (p_universe - t_vec)·tb[i], we need t[i*4+3] = -t_vec·tb[i]. */
-    b->t[3] = -(tx_cm * tb[0][0] + ty_cm * tb[0][1] + tz_cm * tb[0][2]);
-    b->t[7] = -(tx_cm * tb[1][0] + ty_cm * tb[1][1] + tz_cm * tb[1][2]);
-    b->t[11] = -(tx_cm * tb[2][0] + ty_cm * tb[2][1] + tz_cm * tb[2][2]);
+    osh_patient_position_ct_tmatrix(b->a, b->na, b->t);
 
     /* ----------- Setup surfaces */
     osh_gemca2_add_surfaces(b, nsurfs);
