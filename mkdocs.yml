@@ -51,6 +51,7 @@ nav:
     - Nuclear inelastic reactions: physics/nuclear-inelastic.md
     - Neutron transport: physics/neutron-transport.md
     - Neutron cross sections: physics/neutron-cross-sections.md
+    - LET averaging for point deposits: physics/let-averaging.md
   - Teaching:
     - Overview: teaching/index.md
     - Shared slides: teaching/slides/index.md
