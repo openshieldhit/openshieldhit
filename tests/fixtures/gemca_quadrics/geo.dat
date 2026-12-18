@@ -17,20 +17,24 @@ TRC    trc2    0.0     -50.0      20.0       0.0       0.0     -10.0
 # TRC with equal radii: a cylinder of radius 2, z = 0..5
 TRC    trc3  -50.0       0.0       0.0       0.0       0.0       5.0
                2.0       2.0
+# TRC with radii equal up to one ulp: a cylinder of radius 1 at (-50,50), z = 0..1
+TRC    trc4  -50.0      50.0       0.0       0.0       0.0       1.0
+               1.0 1.0000000000000002
 # ELL centred at z = -50: semi-axis 5 along z, 3 along (1,1,0), 1 along (-1,1,0)
 ELL    ell1    0.0       0.0     -50.0       0.0       0.0       5.0
           2.12132034 2.12132034      0.0 -0.70710678 0.70710678       0.0
 END
 
-VAC     +world -rec1 -rec2 -trc1 -trc2 -trc3 -ell1
+VAC     +world -rec1 -rec2 -trc1 -trc2 -trc3 -trc4 -ell1
 REC1    +rec1
 REC2    +rec2
 TRC1    +trc1
 TRC2    +trc2
 TRC3    +trc3
+TRC4    +trc4
 ELL1    +ell1
 END
 
 # Material assignments
-1    2 3 4 5 6 7
-0    1 1 1 1 1 1
+1    2 3 4 5 6 7 8
+0    1 1 1 1 1 1 1

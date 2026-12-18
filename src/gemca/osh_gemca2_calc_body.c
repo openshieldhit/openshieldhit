@@ -859,7 +859,9 @@ static enum osh_status _setup_rec(struct body *b) {
  *          origin, so the frame is placed at the apex, on the axis at signed
  *          distance a = h r1 / (r1 - r2) from the base. In that frame the base
  *          lies at z = -a and the top at z = h - a, and the radius at z is
- *          sqrt(k) |z| with k = ((r1 - r2) / h)^2. Equal radii give a cylinder.
+ *          sqrt(k) |z| with k = ((r1 - r2) / h)^2. Radii equal to a relative
+ *          1e-6 give a cylinder, since the apex would be too far away to keep
+ *          body-local coordinates precise.
  *
  * @param[in,out] b - the body which will be setup
  *
@@ -870,7 +872,8 @@ static enum osh_status _setup_rec(struct body *b) {
 static enum osh_status _setup_trc(struct body *b) {
 
     int const nsurfs = 3;
-    struct surface *sf; /* temporary surface */
+    double const trc_cyl_rtol = 1e-6; /* relative radius difference treated as a cylinder */
+    struct surface *sf;               /* temporary surface */
 
     double *p;
     double *r;
@@ -899,15 +902,20 @@ static enum osh_status _setup_trc(struct body *b) {
     b->coord = OSH_COORD_BZALIGN;
     osh_gemca2_add_surfaces(b, nsurfs);
 
-    if (r1 == r2) {
-        /* No apex: a cylinder, framed at the base like RCC. */
+    /* Nearly equal radii put the apex at a = h r1 / (r1 - r2), arbitrarily far
+     * away, and body-local coordinates of size |a| lose their precision. Below
+     * a relative difference of 1e-6 build a cylinder of the mean radius
+     * instead: it deviates from the cone by at most 5e-7 r, and the apex
+     * otherwise stays within 1e6 h of the body. */
+    if (fabs(r1 - r2) <= trc_cyl_rtol * fmax(r1, r2)) {
+        /* No usable apex: a cylinder, framed at the base like RCC. */
         osh_vect_tmatrix_universe_to_frame(p, r, b->t);
         z_base = 0.0;
         z_top = h;
 
         sf = b->surfs[2];
         osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_CYLZ);
-        sf->p[0] = r1 * r1; /* radius squared */
+        sf->p[0] = 0.25 * (r1 + r2) * (r1 + r2); /* mean radius squared */
     } else {
         a = h * r1 / (r1 - r2);
         for (i = 0; i < 3; i++) {

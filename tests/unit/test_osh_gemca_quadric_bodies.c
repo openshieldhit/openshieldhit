@@ -34,7 +34,8 @@
 #define Z_TRC1 3u
 #define Z_TRC2 4u
 #define Z_TRC3 5u
-#define Z_ELL1 6u
+#define Z_TRC4 6u
+#define Z_ELL1 7u
 
 struct probe {
     double x;
@@ -89,6 +90,12 @@ static struct probe const probes[] = {
     {-47.9, 0.0, 2.5, Z_VAC, "TRC3 outside the wall"},
     {-50.0, 0.0, -0.1, Z_VAC, "TRC3 below the base"},
     {-50.0, 0.0, 5.1, Z_VAC, "TRC3 above the top"},
+
+    /* TRC4: radii 1 and 1 + 2^-52, i.e. a cylinder; the apex would sit ~4.5e15 cm away */
+    {-50.0, 50.0, 0.75, Z_TRC4, "TRC4 near-cylinder interior point"},
+    {-49.1, 50.0, 0.5, Z_TRC4, "TRC4 inside the wall"},
+    {-48.9, 50.0, 0.5, Z_VAC, "TRC4 outside the wall"},
+    {-50.0, 50.0, 1.1, Z_VAC, "TRC4 above the top"},
 
     /* ELL1: centre (0,0,-50); semi-axes 5 (z), 3 along (1,1,0), 1 along (-1,1,0) */
     {0.0, 0.0, -50.0, Z_ELL1, "ELL1 centre"},
