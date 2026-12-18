@@ -634,13 +634,13 @@ static enum osh_status _setup_vox(struct body *b) {
 
     sf = b->surfs[0];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEX);
-    sf->p[0] = -1;    /* = A */
-    sf->p[1] = x_min; /* = D = -Ax   =>   Ax - D = 0 */
+    sf->p[0] = -1;    /* A = -1: f = -x + x_min, normal points out of the body (-x) */
+    sf->p[1] = x_min; /* D */
 
     sf = b->surfs[1];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEX);
-    sf->p[0] = 1;      /* normal vector inverted, so it points into the zone */
-    sf->p[1] = -x_max; /* Ax - D = 0 */
+    sf->p[0] = 1;      /* A = +1: f = x - x_max, normal points out of the body (+x) */
+    sf->p[1] = -x_max; /* D */
 
     sf = b->surfs[2];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEY);
@@ -693,13 +693,13 @@ static int _setup_rpp(struct body *b) {
 
     sf = b->surfs[0];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEX);
-    sf->p[0] = -1;      /* = A */
-    sf->p[1] = b->a[0]; /* = D = -Ax   =>   Ax - D = 0 */
+    sf->p[0] = -1;      /* A = -1: f = -x + x_min, normal points out of the body (-x) */
+    sf->p[1] = b->a[0]; /* D */
 
     sf = b->surfs[1];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEX);
-    sf->p[0] = 1;        /* normal vector inverted, so it points into the zone */
-    sf->p[1] = -b->a[1]; /* Ax - D = 0 */
+    sf->p[0] = 1;        /* A = +1: f = x - x_max, normal points out of the body (+x) */
+    sf->p[1] = -b->a[1]; /* D */
 
     sf = b->surfs[2];
     osh_gemca2_add_surf_pars(sf, OSH_GEMCA_SURF_PLANEY);
