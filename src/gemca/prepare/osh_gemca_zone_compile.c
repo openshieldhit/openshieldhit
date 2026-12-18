@@ -12,7 +12,11 @@ static struct body *_body_from_name(char *bname, struct osh_gemca_prepared *g);
 
 static struct cgnode *_new_node_comp(struct stack *st, char operator);
 static struct cgnode *_new_node_body(struct body *b);
-static struct cgnode *_build_ast(struct zone *z, struct osh_gemca_prepared *g, struct osh_diag_sink const *diag);
+static struct cgnode *_build_ast(struct zone *z,
+                                 char *const *tokens,
+                                 size_t ntokens,
+                                 struct osh_gemca_prepared *g,
+                                 struct osh_diag_sink const *diag);
 
 static size_t _reformat(char const *input, char **output, struct osh_diag_sink const *diag);
 static int _tokenizer(char const *input, char ***t, struct osh_diag_sink const *diag);
@@ -129,7 +133,9 @@ static struct cgnode *_new_node_body(struct body *b) {
  *
  * @details This uses the shunting yard algorithm, and undertands parentheses, +, -, | operators.
  *
- * @param[in] *z - input struct zone from which the AST will be generated.
+ * @param[in,out] *z - zone whose embedded root node receives the AST.
+ * @param[in] tokens - reversed token list from _tokenizer()/_reverse_tokens().
+ * @param[in] ntokens - number of entries in tokens.
  * @param[in] *g - input struct gemca (needed to lookup the bodies from the token names)
  *
  * @returns pointer to the top level cgnode.
@@ -139,7 +145,11 @@ static struct cgnode *_new_node_body(struct body *b) {
  *
  * @author Niels Bassler
  */
-static struct cgnode *_build_ast(struct zone *z, struct osh_gemca_prepared *g, struct osh_diag_sink const *diag) {
+static struct cgnode *_build_ast(struct zone *z,
+                                 char *const *tokens,
+                                 size_t ntokens,
+                                 struct osh_gemca_prepared *g,
+                                 struct osh_diag_sink const *diag) {
 
     size_t i;
     char *token;
@@ -149,9 +159,9 @@ static struct cgnode *_build_ast(struct zone *z, struct osh_gemca_prepared *g, s
     struct stack *st = NULL;
     struct body *b;
 
-    for (i = 0; i < z->ntokens; i++) {
+    for (i = 0; i < ntokens; i++) {
 
-        token = z->tokens[i];
+        token = tokens[i];
 
         /* check for regular operators which will be pushed onto the operator stack */
         if ((token[0] == '+') || (token[0] == '-') || (token[0] == '|') || (token[0] == '(')) {
@@ -220,10 +230,17 @@ static struct cgnode *_build_ast(struct zone *z, struct osh_gemca_prepared *g, s
     si = osh_gemca_stack_pop(st);
     if (si == NULL) {
         OSH_DIAG_ERRORF(diag, "empty zone description");
+        osh_gemca_stack_free(&opst);
+        osh_gemca_stack_free(&st);
         return NULL;
     }
+    /* The root is embedded in the zone: copy it there and free its heap
+     * container; its children stay owned by the zone (osh_gemca_prepared_free). */
     z->node = *si->v.cgnode;
+    free(si->v.cgnode);
     free(si);
+    osh_gemca_stack_free(&opst);
+    osh_gemca_stack_free(&st);
     return &z->node;
 }
 
@@ -526,6 +543,7 @@ enum osh_status osh_gemca_zone_compile_expr(struct zone *z,
     char *tstr = NULL;
     char **tokens = NULL;
     int ntokens;
+    int i;
 
     if (!z || !expr || !g) {
         return OSH_EINVAL;
@@ -550,10 +568,13 @@ enum osh_status osh_gemca_zone_compile_expr(struct zone *z,
     _reverse_tokens(tokens, ntokens);
     free(tstr);
 
-    z->tokens = tokens;
-    z->ntokens = (size_t) ntokens;
+    _build_ast(z, tokens, (size_t) ntokens, g, diag);
 
-    _build_ast(z, g, diag);
+    /* The tokens are scratch: the AST holds body pointers, not names. */
+    for (i = 0; i < ntokens; i++) {
+        free(tokens[i]);
+    }
+    free((void *) tokens);
 
     /* _build_ast() logs errors for unresolved body names but does not abort.
      * Check the compiled tree: any NULL body pointer means the zone expr

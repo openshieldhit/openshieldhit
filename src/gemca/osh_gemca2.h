@@ -126,8 +126,6 @@ struct zone {
     struct cgnode node;  /**< Root of the CSG AST describing this zone's geometry */
     size_t material_idx; /**< Dense material array index; (size_t)-1 until post-parse resolution */
     size_t lineno;       /**< Line number in geo.dat where this zone was first defined */
-    size_t ntokens;      /**< Number of tokens in the raw zone expression */
-    char **tokens;       /**< Tokenised zone expression (reversed, for stack-based parsing) */
     char *name;          /**< User-given zone name (string key) */
     char *material_name; /**< User-facing material name assigned to this zone */
 };

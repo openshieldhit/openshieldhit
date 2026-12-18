@@ -140,7 +140,7 @@ struct gemca_rt_surface {
  * @details
  * Replaces the cold @ref body struct and its `struct surface **surfs` double
  * indirection with a direct offset into the runtime's flat surface array.
- * Parse-time fields (name, lineno, a[], tokens) are not carried over.
+ * Parse-time fields (name, lineno, a[]) are not carried over.
  *
  * Surfaces belonging to this body occupy `osh_gemca_runtime.surfaces[surf_begin ..
  * surf_begin + nsurfs)` as a contiguous slice.
@@ -260,7 +260,7 @@ struct osh_gemca_runtime {
  *      fixed-size parameter arrays (no `double *p` indirection).
  *
  *   2. bodies[] — per-body transform matrix, coordinate system, surface
- *      slice offset, and body type.  Parse-time fields (names, tokens) are
+ *      slice offset, and body type.  Parse-time fields (names) are
  *      discarded.
  *
  *   3. zones[] — per-zone RPN instruction array compiled from the cgnode AST

@@ -10,6 +10,35 @@
 #include "gemca/osh_gemca2_dist.h"
 #include "gemca/osh_gemca2_internal.h"
 
+/* Free a heap-allocated cgnode and everything below it. A zone's root node is
+ * embedded in struct zone, so callers pass the root's children, not the root. */
+static void free_cgnode_tree(struct cgnode *node) {
+    if (node == NULL) {
+        return;
+    }
+    free_cgnode_tree(node->left);
+    free_cgnode_tree(node->right);
+    free(node);
+}
+
+/* Free a body's surfaces (osh_gemca2_add_surfaces / osh_gemca2_add_surf_pars). */
+static void free_body_surfaces(struct body *b) {
+    int j;
+
+    if (b->surfs == NULL) {
+        return;
+    }
+    for (j = 0; j < b->nsurfs; j++) {
+        if (b->surfs[j] != NULL) {
+            free(b->surfs[j]->p);
+            free(b->surfs[j]);
+        }
+    }
+    free((void *) b->surfs);
+    b->surfs = NULL;
+    b->nsurfs = 0;
+}
+
 enum osh_status osh_gemca_prepared_free(struct osh_gemca_prepared *wg) {
 
     size_t i;
@@ -21,6 +50,7 @@ enum osh_status osh_gemca_prepared_free(struct osh_gemca_prepared *wg) {
     if (wg->bodies != NULL) {
         for (i = 0; i < wg->nbodies; i++) {
             if (wg->bodies[i] != NULL) {
+                free_body_surfaces(wg->bodies[i]);
                 free(wg->bodies[i]->name);
                 free(wg->bodies[i]->a);
                 free(wg->bodies[i]);
@@ -32,6 +62,8 @@ enum osh_status osh_gemca_prepared_free(struct osh_gemca_prepared *wg) {
     if (wg->zones != NULL) {
         for (i = 0; i < wg->nzones; i++) {
             if (wg->zones[i] != NULL) {
+                free_cgnode_tree(wg->zones[i]->node.left);
+                free_cgnode_tree(wg->zones[i]->node.right);
                 free(wg->zones[i]->name);
                 free(wg->zones[i]->material_name);
                 free(wg->zones[i]);
