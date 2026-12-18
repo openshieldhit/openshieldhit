@@ -16,8 +16,9 @@ takes precedence over another — they are independent input domains.
 
 - Plain ASCII text, one keyword per line
 - Arguments follow the keyword on the same line, whitespace-separated
-- Lines beginning with `#` or `*` are comments (inline comments with `#` also
-  work on keyword lines)
+- `#` starts a comment, either on a line of its own or after the arguments of a
+  keyword line. `*` is also read as a comment character, so SH12A input files
+  work unchanged; new files should use `#`
 - Keywords are **case-insensitive**
 - Unknown keywords produce a parse error (no silent ignoring)
 
