@@ -1,11 +1,11 @@
-* Stopping power tables calculated with libdEdx, version 1.2.1-svn0
-* by user bassler on host grgalt.
-* Date of this calculation: Mon Oct 21 15:15:08 2019
-* Timestamp: 20191021_151508
-* Target material id: 223
-* Target material name: PMMA
-* Algorithm: DEDX_PSTAR for z = 1 and DEDX_MSTAR for z > 1
-* Energy [MeV/nucleon] dE/dx [MeV cm2/g] for ions 1<=z<=18 
+# Stopping power tables calculated with libdEdx, version 1.2.1-svn0
+# by user bassler on host grgalt.
+# Date of this calculation: Mon Oct 21 15:15:08 2019
+# Timestamp: 20191021_151508
+# Target material id: 223
+# Target material name: PMMA
+# Algorithm: DEDX_PSTAR for z = 1 and DEDX_MSTAR for z > 1
+# Energy [MeV/nucleon] dE/dx [MeV cm2/g] for ions 1<=z<=18 
 2.500E-02 7.432E+02 1.283E+03 1.634E+03 2.163E+03 2.845E+03 3.552E+03 4.069E+03 4.251E+03 4.129E+03 3.925E+03 3.778E+03 3.714E+03 4.044E+03 4.612E+03 5.163E+03 5.470E+03 5.473E+03 5.379E+03 
 3.000E-02 7.858E+02 1.401E+03 1.805E+03 2.390E+03 3.145E+03 3.931E+03 4.515E+03 4.740E+03 4.642E+03 4.471E+03 4.355E+03 4.289E+03 4.660E+03 5.287E+03 5.884E+03 6.203E+03 6.175E+03 6.030E+03 
 4.000E-02 8.505E+02 1.600E+03 2.103E+03 2.791E+03 3.674E+03 4.601E+03 5.310E+03 5.624E+03 5.590E+03 5.506E+03 5.471E+03 5.407E+03 5.858E+03 6.592E+03 7.273E+03 7.609E+03 7.522E+03 7.275E+03 

@@ -1,11 +1,11 @@
-* Stopping power tables calculated with libdEdx, version 1.2.0-svn225
-* by user bassler on host baslup.
-* Date of this calculation: Thu Aug  2 14:38:23 2012
-* Timestamp: 20120802_143823
-* Target material id: 105
-* Target material name: ALANINE
-* Algorithm: DEDX_BETHE_EXT00 using mean excitation potential I = 71.90 eV
-* Energy [MeV/nucleon] dE/dx [MeV cm2/g] for ions 1<=z<=18 
+# Stopping power tables calculated with libdEdx, version 1.2.0-svn225
+# by user bassler on host baslup.
+# Date of this calculation: Thu Aug  2 14:38:23 2012
+# Timestamp: 20120802_143823
+# Target material id: 105
+# Target material name: ALANINE
+# Algorithm: DEDX_BETHE_EXT00 using mean excitation potential I = 71.90 eV
+# Energy [MeV/nucleon] dE/dx [MeV cm2/g] for ions 1<=z<=18 
 2.500E-02 5.209E+02 1.249E+03 1.833E+03 2.289E+03 2.662E+03 2.986E+03 3.280E+03 3.557E+03 3.827E+03 4.093E+03 4.360E+03 4.630E+03 4.906E+03 5.187E+03 5.476E+03 5.773E+03 6.079E+03 6.393E+03 
 3.000E-02 5.668E+02 1.368E+03 2.008E+03 2.507E+03 2.916E+03 3.271E+03 3.593E+03 3.897E+03 4.192E+03 4.484E+03 4.776E+03 5.072E+03 5.374E+03 5.682E+03 5.999E+03 6.324E+03 6.659E+03 7.003E+03 
 4.000E-02 6.265E+02 1.580E+03 2.318E+03 2.895E+03 3.368E+03 3.777E+03 4.149E+03 4.500E+03 4.840E+03 5.177E+03 5.515E+03 5.857E+03 6.205E+03 6.562E+03 6.927E+03 7.303E+03 7.689E+03 8.087E+03 

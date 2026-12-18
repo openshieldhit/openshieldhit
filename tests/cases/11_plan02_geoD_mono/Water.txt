@@ -1,11 +1,11 @@
-* Stopping power tables calculated with libdEdx, version 1.2.1-svn0 and additional data taken from ICRU 90
-* by user bassler on host baslup.
-* Date of this calculation: Wed May  3 16:17:22 2023
-* Timestamp: 20230503_161722
-* Target material id: 276
-* Target material name: WATER
-* Algorithm: DEDX_ICRU49 + DEDX_ICRU73 + ICRU_90 + DEDX_MSTAR for He-4 with E > 250 MeV
-* Energy [MeV/nucleon] dE/dx [MeV cm2/g] for ions 1<=z<=18
+# Stopping power tables calculated with libdEdx, version 1.2.1-svn0 and additional data taken from ICRU 90
+# by user bassler on host baslup.
+# Date of this calculation: Wed May  3 16:17:22 2023
+# Timestamp: 20230503_161722
+# Target material id: 276
+# Target material name: WATER
+# Algorithm: DEDX_ICRU49 + DEDX_ICRU73 + ICRU_90 + DEDX_MSTAR for He-4 with E > 250 MeV
+# Energy [MeV/nucleon] dE/dx [MeV cm2/g] for ions 1<=z<=18
 2.5000E-02 6.1982E+02 1.1310E+03 2.3190E+03 2.8720E+03 3.2920E+03 3.1310E+03 3.8820E+03 4.1220E+03 4.2950E+03 4.4510E+03 4.5910E+03 4.7540E+03 4.9110E+03 5.0700E+03 5.2620E+03 5.4130E+03 5.6170E+03 5.7160E+03
 3.0000E-02 6.6280E+02 1.2398E+03 2.5200E+03 3.1440E+03 3.6320E+03 3.4787E+03 4.3280E+03 4.6060E+03 4.8110E+03 4.9910E+03 5.1550E+03 5.3180E+03 5.4860E+03 5.6530E+03 5.8540E+03 6.0190E+03 6.2310E+03 6.3390E+03
 4.0000E-02 7.2900E+02 1.4264E+03 2.8540E+03 3.6100E+03 4.2230E+03 4.1018E+03 5.1310E+03 5.4940E+03 5.7680E+03 6.0040E+03 6.2240E+03 6.3960E+03 6.5850E+03 6.7700E+03 6.9870E+03 7.1760E+03 7.3980E+03 7.5200E+03

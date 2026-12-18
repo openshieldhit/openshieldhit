@@ -1,4 +1,4 @@
-*ENERGY(GEV) SigmaT0(GEV) X(CM)   Y(CM)    FWHMx(cm) FWHMy(cm) WEIGHT
+#ENERGY(GEV) SigmaT0(GEV) X(CM)   Y(CM)    FWHMx(cm) FWHMy(cm) WEIGHT
 0.149824     0.00073349    4.76    -4.44    0.91     0.66     7.4970e+07
 0.149824     0.00073349    4.76    -3.89    0.91     0.66     7.4970e+07
 0.149824     0.00073349    4.76    -3.33    0.91     0.66     7.4970e+07

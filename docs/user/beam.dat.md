@@ -2,7 +2,8 @@
 
 `beam.dat` defines the primary particle, beam geometry, physics models, and
 simulation statistics.  It is a plain-text keyword file: one keyword per line,
-followed by its arguments.  Lines beginning with `#` or `*` are comments.
+followed by its arguments.  Lines beginning with `#` are comments (`*` is also accepted, for SH12A input
+files).
 Keywords are case-insensitive.
 
 ```

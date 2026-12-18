@@ -1,0 +1,6 @@
+* SH12A-style comment header: '*' is still accepted as a comment character.
+*
+RNDSEED   42
+* comment between keywords
+PRIMARY   1  1    * inline star comment
+TMAX0     150.0  0.0
