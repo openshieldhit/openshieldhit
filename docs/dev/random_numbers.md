@@ -109,6 +109,51 @@ phase space and Gaussian straggling/scattering.
 product-of-uniforms algorithm, O(λ) on average, with a finite loop guard.
 Appropriate for the small λ of nuclear secondary multiplicities.
 
+**Truncated normal — inverse CDF.** `osh_rng_gauss_trunc` draws from
+N(μ, σ²) restricted to `[lo, hi]` (used for the `TCUT0` primary-energy window)
+with **exactly one** uniform per draw:
+
+```text
+x = μ + σ · Φ⁻¹( Φ(α) + u · [Φ(β) − Φ(α)] ),   α = (lo−μ)/σ,  β = (hi−μ)/σ
+```
+
+The interval constants `Φ(α)` and the span `Φ(β) − Φ(α)` are precomputed once
+per parameter set by `osh_gauss_trunc_prepare` (four `erfc` calls) and reused
+per draw; `struct osh_gauss_trunc` is a plain value type holding them.
+`Φ⁻¹` is Acklam's rational approximation, ~1.15e-9 relative, with no
+Newton/Halley polish — that would pull `erfc` and `exp` into the per-particle
+path to refine a value already far below any physical energy resolution.
+
+Nothing loops: there are no draws to discard, so the cost is constant and the
+result is exact wherever the window sits. That matters well before the extreme
+cases — a window 3 σ off the mean holds 0.14% of the untruncated distribution,
+so discarding out-of-window draws would need ~740 of them per accepted sample,
+and any bounded retry count would run out and have to fall back to something
+that is no longer the requested distribution.
+
+Two numerical details matter and are worth not re-deriving:
+
+- **The span is formed from the two *smaller* CDF values**, choosing the side by
+  the sign of `α + β`: `Φ(β) − Φ(α)` when both cuts are low, `Φᶜ(α) − Φᶜ(β)`
+  when both are high, where `Φ` and `Φᶜ` each come straight from `erfc` and
+  neither is ever computed as `1` minus the other. Subtracting the two large
+  values instead cancels away every significant digit when both cuts sit deep in
+  the same tail.
+- **`p` and `q = 1 − p` are carried separately** into the probit
+  (`p_lo + u·span` and `q_lo − u·span`), so each keeps relative accuracy on its
+  own side. That is what makes `min(p, q)` exact, folds the upper tail onto the
+  lower one, and removes the "mirror the interval into the lower half" trick the
+  standard formulation needs as `p → 1`.
+
+A window whose probability mass underflows to zero is flagged `degenerate` and
+falls back to a uniform draw over the window — the correct limit for a
+vanishingly narrow interval.
+
+The fixed one-deviate cost also buys reproducibility: the stream position after
+sampling does not depend on the truncation, so changing `TCUT0` leaves every
+subsequent draw in the history — position, direction — untouched, and the two
+runs stay comparable under common random numbers.
+
 ---
 
 ## 4. The seeding model: `seed`, `stream`, `RNDOFFSET`
@@ -121,10 +166,23 @@ Appropriate for the small λ of nuclear secondary multiplicities.
   into SplitMix64 seeding. Same seed + different stream ⇒ statistically
   independent sequences.
 
-Users set these through the `RNDSEED` and `RNDOFFSET` beam-file cards.
-`RNDOFFSET` is the **global history-index base** (see §6): giving each process
-or MPI rank a disjoint offset range produces disjoint, non-overlapping streams,
-so independent runs merge without correlation.
+Users set `seed` through the `RNDSEED` beam-file card; `RNDOFFSET` has no
+beam-file card and is set only via the `-N`/`--seedoffset` CLI flag.
+`RNDOFFSET` selects an **independent stream family**: `osh_rng_seeding_init()`
+hashes `RNDSEED` and `RNDOFFSET` together through the same SplitMix64-style
+mixer used for per-history streams — `seed = RNDSEED` unchanged when
+`RNDOFFSET` is 0, otherwise `seed = mix(RNDSEED, RNDOFFSET)` — **not** a plain
+sum. Two runs sharing `RNDSEED` but using different `RNDOFFSET` values get
+statistically independent streams over the *same* history-index range
+`[0, nstat)`, so parallel array-job replicas (e.g. the SH12A `generatemc`
+convention of consecutive small `-N` values) merge without correlation (issue
+#317). A plain sum would instead let two *different* configurations collide —
+`(RNDSEED=S, RNDOFFSET=k)` and `(RNDSEED=S+k, RNDOFFSET=0)` would fold to the
+same seed and silently produce byte-identical output — so the hash-mix keeps
+that down to an ordinary, negligible 64-bit hash coincidence instead of a
+guaranteed one. This is a different axis from process/MPI/worker splitting
+(see §6), which instead assigns each worker a **disjoint history-index
+range** — `RNDOFFSET` does not touch the history index at all.
 
 ---
 
@@ -171,11 +229,11 @@ stopped.  Instead, each primary history starts its own RNG stream from its
 global history index:
 
 ```text
-history_index = RNDOFFSET + worker_range_start + worker_local_index
+history_index = worker_range_start + worker_local_index
 ```
 
-So worker 1's first primary is seeded from history index `RNDOFFSET + 250`,
-regardless of how many random numbers worker 0 consumed.  The important
+So worker 1's first primary is seeded from history index `250`, regardless of
+how many random numbers worker 0 consumed.  The important
 parallelism rule is therefore simple: worker ranges must be disjoint and
 together cover `[0, nstat)`.  Then each history ID is generated once, and each
 history gets the same random stream no matter which worker runs it.
@@ -249,9 +307,10 @@ Every history owns an **independent stream keyed by its global index**, carried
 particle, not the schedule:
 
 - **Primaries** seed from their global history index:
-  `stream_id = mix(rndseed, RNDOFFSET + prim_idx, purpose)`. A separate `BEAM`
-  purpose seeds a transient generator for source sampling, so the source phase
-  space is identical regardless of which physics options are enabled.
+  `stream_id = mix(seed, prim_idx, purpose)`, where `seed` already combines
+  `rndseed` and `RNDOFFSET` (§4). A separate `BEAM` purpose seeds a transient
+  generator for source sampling, so the source phase space is identical
+  regardless of which physics options are enabled.
 - **Secondaries** (nuclear recoils, abrasion nucleons, Fermi break-up fragments)
   get their stream by **splitting from the parent** with `osh_rng_split(child,
   parent, ordinal)`. The split seeds the child by hashing the parent's current
@@ -462,11 +521,15 @@ through TestU01 if you mean to use it for real work.
 **Available today**
 
 - Two production engines (PCG32, xoshiro256\*\*), runtime-selectable.
-- Uniform, Gaussian, and Poisson distributions, plus batched vector fills.
+- Uniform, Gaussian, truncated-Gaussian, and Poisson distributions, plus
+  batched vector fills.
 - Per-history seeding (`osh_rng_seed_history`, `osh_rng_split`) with independent
   `BEAM`/`PHYSICS` sub-streams and lineage-deterministic secondaries.
 - One RNG stream carried per particle-pool slot, surviving compaction.
-- `RNDOFFSET` as the global history-index base for process/MPI splitting.
+- `RNDOFFSET` hash-combined with the run seed (not added) to select an
+  independent stream family across whole runs (parallel array-job replicas)
+  without colliding with another run's plain `RNDSEED`; process/MPI/worker
+  splitting is the separate, orthogonal disjoint-history-range mechanism.
 - Scored-output invariance across pool capacities, up to floating-point
   reduction order (`bench::capacity_invariance`).
 
@@ -488,6 +551,12 @@ per-history seeding here is the shared foundation all four build on.
   ranges, Gaussian known values, vector/scalar equivalence, Poisson, and the
   seeding primitives (order-independence, purpose-independence, no aliasing of
   seeded state across a large index range, split determinism).
+- `tests/unit/test_osh_rng_gauss_trunc.c` — truncated normal: probit round-trip
+  accuracy against `erfc` over ±37 σ, sampled moments against the closed forms
+  for five windows (including 8 σ off the mean), a Kolmogorov–Smirnov test
+  against the exact truncated CDF, monotonicity and endpoint mapping of the
+  quantile transform, fixed one-deviate stream consumption, and the degenerate /
+  zero-width / unbounded window paths.
 - `tests/bench/run_capacity_invariance.cmake` — end-to-end pool-capacity
   invariance of scored output.
 
@@ -509,6 +578,13 @@ per-history seeding here is the shared foundation all four build on.
   Poisson) and Vol. 3 §6.4 (multiplicative/Fibonacci hashing).
 - G. Marsaglia, T. A. Bray, *A Convenient Method for Generating Normal
   Variables*, SIAM Review 6(3), 1964 (polar method).
+- P. J. Acklam, *An algorithm for computing the inverse normal cumulative
+  distribution function*, unpublished note (2000–2010) — the probit rational
+  approximation and its coefficients, stated as relative error < 1.15e-9 over
+  the whole range. Acklam's own page has been offline for years; the algorithm
+  and its constants are preserved and explained in L. M. Barros, *Acklam's
+  Algorithm for the Inverse Normal CDF*, 2017.
+  <https://stackedboxes.org/2017/05/01/acklams-normal-quantile-function/>
 - P. L'Ecuyer, R. Simard, *TestU01: A C Library for Empirical Testing of Random
   Number Generators*, ACM TOMS 33(4), 2007.
 - J. K. Salmon, M. A. Moraes, R. O. Dror, D. E. Shaw, *Parallel Random Numbers:

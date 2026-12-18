@@ -46,3 +46,7 @@ double osh_physics_strag_landau_lambda(double u) {
     }
     return lam;
 }
+
+double osh_physics_strag_landau_lambda_mean(void) {
+    return OSH_LAN_LAMBDA_MEAN;
+}
