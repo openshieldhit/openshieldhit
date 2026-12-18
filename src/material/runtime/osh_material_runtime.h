@@ -178,6 +178,77 @@ static inline double osh_material_runtime_range_lookup(struct osh_material_runti
 }
 
 /**
+ * @brief Slowing-down integrals for an ion that stops from below the table floor.
+ *
+ * @details
+ * Below the table floor emin the electronic stopping power is taken to follow
+ * the LSS velocity-proportional form
+ *
+ *     S(e) = S_min * sqrt(e / emin),     S_min = S(emin), the column's first entry,
+ *
+ * which is the same form the Bethe columns use below their sewing point (above
+ * 25 keV/u for every ion).  This comment is the single place where that
+ * assumption is stated.  For an ion of @p a nucleons stopping from
+ * e0 = @p e_per_nuc <= emin, with total kinetic energy E0 = a * e0, the
+ * integrals are analytic:
+ *
+ *     S0      = S_min * sqrt(e0 / emin)            [MeV cm^2/g]
+ *     R(E0)   = int_0^E0 dE / S = 2 a e0 / S0       [g/cm^2]
+ *     G(E0)   = int_0^E0 S dE   = (2/3) a e0 S0     [MeV^2 cm^2/g]
+ *
+ * so no table needs to be evaluated below emin, and
+ * osh_material_runtime_sp_lookup() keeps clamping at emin by design.
+ *
+ * Above emin, S0 is the tabulated value and the same sqrt(e) shape is assumed
+ * for the whole slowing-down path.  That is an approximation; an exact
+ * treatment would need a cumulative G(e) table built next to range_csda.  No
+ * caller needs it today: point deposits are born below the ion transport
+ * cutoff, which is never below emin.
+ *
+ * @param[in]  tables           Runtime tables built by the prepare layer.
+ * @param[in]  mat_idx          Dense material index.
+ * @param[in]  proj_idx         Projectile column index.
+ * @param[in]  e_per_nuc        Kinetic energy per nucleon e0 [MeV/nucleon].
+ * @param[in]  a                Number of nucleons of the stopping ion.
+ * @param[out] sp_out           S0, stopping power at e0 [MeV cm^2/g].
+ * @param[out] range_out        R(E0), residual range [g/cm^2].
+ * @param[out] sp_integral_out  G(E0), integral of S over the energy lost [MeV^2 cm^2/g].
+ *
+ * All outputs are 0 when e0 <= 0, a == 0, or the column is empty there.
+ */
+static inline void osh_material_runtime_stop_tail(struct osh_material_runtime const *tables,
+                                                  size_t mat_idx,
+                                                  size_t proj_idx,
+                                                  double e_per_nuc,
+                                                  unsigned int a,
+                                                  double *sp_out,
+                                                  double *range_out,
+                                                  double *sp_integral_out) {
+    double sp0;     /* S0 [MeV cm^2/g] */
+    double e_total; /* E0 = a * e0 [MeV] */
+
+    *sp_out = 0.0;
+    *range_out = 0.0;
+    *sp_integral_out = 0.0;
+    if (!(e_per_nuc > 0.0) || a == 0u) {
+        return;
+    }
+    if (e_per_nuc < tables->emin) {
+        sp0 = (double) tables->mass_stopping_power[(mat_idx * tables->nprojectiles + proj_idx) * tables->nenergy]
+              * sqrt(e_per_nuc / tables->emin);
+    } else {
+        sp0 = osh_material_runtime_sp_lookup(tables, mat_idx, proj_idx, e_per_nuc);
+    }
+    if (!(sp0 > 0.0)) {
+        return;
+    }
+    e_total = (double) a * e_per_nuc;
+    *sp_out = sp0;
+    *range_out = 2.0 * e_total / sp0;
+    *sp_integral_out = (2.0 / 3.0) * e_total * sp0;
+}
+
+/**
  * @brief Return the density [g/cm³] for the zone described by @p zr.
  *
  * @details

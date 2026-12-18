@@ -238,9 +238,24 @@ byte-for-byte unchanged.
 
 ## 5. Output formats: normalisation and multi-run merging
 
-`osh_scoring_save()` dispatches on each output's `fileformat`. The two
+`osh_scoring_save()` dispatches on each runtime output's `fileformat`. The two
 general-purpose formats take deliberately different positions on normalisation;
-DICOM RTDOSE is a specialised round-trip writer.
+DICOM RTDOSE is a specialised round-trip writer. Saving is **best-effort**: a
+target that fails to write does not abort the others — every runtime output is
+attempted and the first error observed is returned (so a partial write still
+surfaces in the process exit status). Argument/state validation (see
+`osh_scoring_save_outputs`) is checked up front and remains fail-fast.
+
+Because the writers are non-destructive readers that apply their own scaling at
+write time (ASCII ÷ `nstat`; BDO raw sums + the `nstat` tag), one scored page-set
+can legitimately feed several of them in a row. That is exactly what a
+multi-format `Output` block does (`FileFormat TEXT BDO`, issue #308):
+`osh_scoring_compile()` expands it into one runtime output per format, all
+sharing the same `page_indices` into the single `rt->pages[]` accumulator set, so
+the accumulator memory is independent of the format count. `osh_scoring_estimate_memory()`
+counts a block's pages once for the same reason. The block's `Filename` is always
+a stem: each runtime output gets the canonical extension of its format
+(`osh_scoring_multiformat.c`), for single-format and default-BDO blocks too.
 
 ### ASCII (`text`, `txt`, `ascii`, `dat`)
 
@@ -286,8 +301,12 @@ recorded in `rtdose_template_path` (set by the app when the output format is
 RTDOSE, and carried from compile through the geometry runtime to the save
 layer), replaces the pixel data with scored values normalised by `nstat` and
 `dose_grid_scaling`, and writes a new `.dcm`. All other DICOM metadata is
-preserved unchanged. Only single-page (single-quantity) outputs are supported;
-multi-page output returns `OSH_ENOTSUP`.
+preserved unchanged. The writer itself only ever handles a single page: a
+multi-page runtime output handed to it returns `OSH_ENOTSUP`. In a multi-format
+block (`FileFormat TEXT BDO RTDOSE`, issue #308) the compile-time expansion gives
+the RTDOSE target exactly the block's first `Dose`/`DoseGy` page — the remaining
+pages feed the other targets and are not seen by the `.dcm` — so the single-page
+constraint is satisfied without a separate `Output` block.
 
 ## 6. Estimators and post-processing
 
@@ -306,7 +325,7 @@ Each estimator owns a trio of handlers, registered in
   form once per bin (÷volume, unit conversion, or two-pass ratio).
 
 A `—` below means the handler is `NULL`: the estimator is not scored on that path
-(`score_point_` needs a track length for FLUENCE/LET), or the accumulator is
+(`score_point_` needs a track length for FLUENCE/QEFF), or the accumulator is
 already final (`postprocess_` for ENERGY/COUNT unless the page is differential).
 The scorer deposits the extensive quantity; geometry-specific normalisation
 (÷volume via `geo->bin_vol_inv`) and differential-axis normalisation (÷bin width,
@@ -321,8 +340,8 @@ at score time and never at save.
 | `DOSEGY`  | `osh_scoring_estimator_step_dose`    | `osh_scoring_estimator_point_dose`  | `postprocess_dosegy` | as `DOSE` → ÷volume, ×`OSH_MEVG2GY` [Gy] |
 | `DIRTYDOSE`   | `osh_scoring_estimator_step_dirtydose` | `osh_scoring_estimator_point_dirtydose` | `postprocess_volume` | as `DOSE`, gated on mass-LET > threshold → ÷volume [MeV/g] |
 | `DIRTYDOSEGY` | `osh_scoring_estimator_step_dirtydose` | `osh_scoring_estimator_point_dirtydose` | `postprocess_dosegy` | as `DIRTYDOSE` → ÷volume, ×`OSH_MEVG2GY` [Gy] |
-| `DLET`    | `osh_scoring_estimator_step_dlet`    | — | `postprocess_ratio` | dose-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
-| `TLET`    | `osh_scoring_estimator_step_tlet`    | — | `postprocess_ratio` | track-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
+| `DLET`    | `osh_scoring_estimator_step_dlet`    | `osh_scoring_estimator_point_dlet` | `postprocess_ratio` | dose-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
+| `TLET`    | `osh_scoring_estimator_step_tlet`    | `osh_scoring_estimator_point_tlet` | `postprocess_ratio` | track-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
 | `DQEFF`   | `osh_scoring_estimator_step_dqeff`   | — | `postprocess_ratio` | dose-weighted `((z_eff/β)²·w, w)` → `data/data2` |
 | `TQEFF`   | `osh_scoring_estimator_step_tqeff`   | — | `postprocess_ratio` | track-weighted `((z_eff/β)²·w, w)` → `data/data2` |
 | `DAVGE`   | `osh_scoring_estimator_step_davge`   | — | `postprocess_ratio` | dose-weighted `(E_kin·w, w)` → `data/data2` [MeV] |
@@ -336,6 +355,9 @@ at score time and never at save.
 in `osh_scoring_estimator.c` and one row to this table. `osh_scoring_estimator_point_dose` guards
 neutral particles (they book energy but no local dose); `osh_scoring_estimator_point_energy` books
 the whole point energy deposit (equivalent to a unit-length crossing).
+`osh_scoring_estimator_point_dlet`/`_tlet` book the LET of the deposit's full stop
+from its birth energy (DLET = 2S₀/3·ρ, TLET = S₀/2·ρ below the table floor); see
+[LET averaging for point deposits](../physics/let-averaging.md).
 
 !!! note "MCPL deposits into its own append buffer, not `data`/`data2` (issue #328)"
     `MCPL` (`Quantity MCPL`, `FileFormat MCPL`; see `detect.dat.md`) is a phase-space

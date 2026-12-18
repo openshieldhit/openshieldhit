@@ -72,6 +72,7 @@ Developer-facing notes on the transport physics models:
 - [`physics/multiple-scattering.md`](physics/multiple-scattering.md) — multiple Coulomb scattering (Highland / Bethe-Molière)
 - [`physics/neutron-transport.md`](physics/neutron-transport.md) — neutron transport model
 - [`physics/neutron-cross-sections.md`](physics/neutron-cross-sections.md) — neutron cross-section tables
+- [`physics/let-averaging.md`](physics/let-averaging.md) — DLET/TLET for energy deposited at a point
 
 ## API reference
 

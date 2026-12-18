@@ -3,6 +3,10 @@
 `detect.dat` defines scoring geometries, quantities, optional filters/settings,
 and output formats.
 
+A scoring geometry is a **passive** overlay: it records what crosses it but does
+not create transport boundaries; only zones from [`geo.dat`](geo.dat.md) do.
+See [`MSCAT`](beam.dat.md#mscat) for how scattering is resolved inside a zone.
+
 ## Geometry types
 
 ### Mesh
@@ -74,6 +78,67 @@ For `Geometry Cyl`:
 - Flat voxel order is `idx = ir + nr * iz`.
 - `BDO2019` stores the geometry as legacy `CYL` metadata with an implicit
   full-azimuth span (`phi = 0..360`, one bin) for compatibility.
+
+### Multiple output formats — `FileFormat TEXT BDO`
+
+One `Output` block can write its scored result in **several** formats at once by
+listing more than one keyword on the `FileFormat` line:
+
+```text
+Output
+    Filename NB_msh          # a name stem: the extension is added per format
+    FileFormat TEXT BDO      # → NB_msh.dat  +  NB_msh.bdo
+    Geo MyMesh
+    Quantity Energy
+    Quantity Fluence
+```
+
+This scores the geometry **once** and writes it out twice. It is strictly
+cheaper than the old workaround of duplicating the whole `Output` block: the
+scored arrays are shared, so **scoring memory does not grow with the number of
+formats** (two formats or ten, the accumulator memory is the same), and each
+history is deposited only once.
+
+File names: **`Filename` is always a name stem.** A known extension
+(`.dat .txt .bdo .bdz .bin .dcm .svg`, any case) is dropped if present, then the
+canonical one is added per format: `.dat` (TEXT), `.bdo` (BDO), `.dcm` (RTDOSE),
+`.svg` (SVG).
+
+- `Filename NB_msh` with `FileFormat TEXT BDO` writes `NB_msh.dat` and
+  `NB_msh.bdo`.
+- A `Filename` that already has the canonical extension of its format is
+  unchanged: `Filename idd.dat` + `FileFormat TEXT` writes `idd.dat`, and
+  `Filename dose.bdo` with the default BDO format writes `dose.bdo`.
+- A non-canonical extension is replaced: `Filename idd.txt` + `FileFormat TEXT`
+  writes `idd.dat`.
+- Every word after `FileFormat` must be a format keyword (`TEXT/ASCII/TXT/DAT`,
+  `BDO/BDO2019/BINARY/BIN`, `RTDOSE`, `SVG`), so a misspelled format is reported
+  as an error. Formats may be split over several `FileFormat` lines.
+- Two formats that resolve to the same file (`FileFormat TEXT DAT`) are rejected.
+  To write a file under another name, rename it after the run.
+
+`RTDOSE` writes exactly **one** page (grid) into the `.dcm`, so which page it uses
+depends on how the block is written:
+
+- **`RTDOSE` on its own** writes the block's single scored page — of **any**
+  quantity. `FileFormat RTDOSE` + `Quantity Energy` writes energy-per-primary into
+  the grid (proper absorbed-dose scoring is a separate quantity). An RTDOSE-only
+  block that scores **more than one** quantity is rejected — RTDOSE cannot hold
+  several pages, so combine it with another format instead (below).
+- **`RTDOSE` combined with other formats** (e.g. `FileFormat BDO RTDOSE`) is
+  allowed. The other formats write every page; the RTDOSE target writes only the
+  first `Dose`/`DoseGy` page of the shared page-set (chosen by quantity, not by
+  listing order). The remaining pages are **silently skipped** by the `.dcm` (do
+  not expect `Fluence`/`LET` in it). A mixed block with **no** `Dose`/`DoseGy`
+  page is rejected with a clear error, because the `.dcm` target would then be
+  ambiguous.
+
+Failure handling:
+
+- Saving is **best-effort**: if one target cannot be written (e.g. its directory
+  does not exist), the remaining targets are still written, a warning names the
+  offending file and format, and the run's exit status reflects that a write
+  failed. It is not all-or-nothing across targets.
 
 ### Zone
 
@@ -262,19 +327,25 @@ files. The reference is also recorded in `CITATION.cff`.
 > [pymchelper](https://github.com/DataMedSci/pymchelper) instead.
 
 Add `FileFormat SVG` to an `Output` and that output writes a 1-D line plot
-instead of numeric data — each `Output` block has exactly one `FileFormat`, so
-`FileFormat SVG` replaces the `.bdo`/`.dat` for that block rather than sitting
-alongside it. To keep both, add a second `Output` block for the same `Geo`/
-`Quantity` with `FileFormat BDO` (or `TEXT`) and a different `Filename`. Two
-plot shapes are recognised automatically:
+instead of numeric data.
+
+**Recommended: save SVG together with BDO** — `FileFormat SVG BDO` writes both
+`bragg.svg` and `bragg.bdo` from the same scored pages (see *Multiple output
+formats* above), at no extra scoring cost. Use the `.svg` for a quick look; once
+it confirms the result looks right, the `.bdo` is already on disk for further
+post-processing (e.g. in
+[pymchelper](https://github.com/DataMedSci/pymchelper)). `SVG TEXT` pairs the
+plot with a text table in the same way.
+
+Two plot shapes are recognised automatically:
 
 **Spatial profile** — a depth-dose / Bragg curve or any 1-D profile:
 
 ```text
 Output
-    Filename bragg          # ".svg" is appended automatically
-    FileFormat SVG
-    Geo MyMesh              # 1 × 1 × N mesh (one non-singleton axis)
+    Filename bragg              # → bragg.svg + bragg.bdo
+    FileFormat SVG BDO          # quick-look plot plus data for post-processing
+    Geo MyMesh                  # 1 × 1 × N mesh (one non-singleton axis)
     Quantity Dose
 ```
 
@@ -505,6 +576,7 @@ Settings
 
 Output
     Filename bragg.dat
+    FileFormat TEXT
     Geo MyDepthDoseCurve
     Quantity Dose withErr
 ```

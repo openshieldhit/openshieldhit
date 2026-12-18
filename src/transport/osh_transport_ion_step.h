@@ -35,11 +35,17 @@ struct osh_rng;
  * current voxel-exit distance.  Physics limits (CSDA, theta) may shorten the
  * step before that boundary is reached.
  *
- * The random-hinge treatment follows Fippel & Soukup (Med Phys 2004).
+ * The overall condensed-history framework follows Fippel & Soukup (Med Phys
+ * 2004); the random-hinge MCS treatment is that of Fernández-Varea et al.
+ * (NIM B 1993).
  *
  * @par References
  * Fippel M, Soukup M. A Monte Carlo dose calculation algorithm for proton
  * therapy. Med Phys. 2004;31(8):2263-2273. doi:10.1118/1.1769631.
+ *
+ * Fernández-Varea JM, Mayol R, Baró J, Salvat F. On the theory and simulation
+ * of multiple elastic scattering of electrons. Nucl Instrum Methods B.
+ * 1993;73(4):447-473. doi:10.1016/0168-583X(93)95827-R.
  *
  * On physics termination (energy cutoff, geometry exit, blackhole)
  * pool->e[slot] is zeroed and OSH_OK is returned; the slot is collected by
