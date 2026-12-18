@@ -158,12 +158,10 @@ static void score_point_let(unsigned int z, unsigned int a, double e0, double *d
     st.rho = RHO;
     st.wt = 1.0;
     st.medium = 0;
-    ASSERT_TRUE(osh_scoring_score_point(&rt,
-                                        osh_scoring_runtime_master_accumulators(&rt),
-                                        osh_scoring_runtime_master_scratch(&rt),
-                                        &part,
-                                        &st)
-                == OSH_OK);
+    ASSERT_TRUE(
+        osh_scoring_score_point(
+            &rt, osh_scoring_runtime_master_accumulators(&rt), osh_scoring_runtime_master_scratch(&rt), &part, &st)
+        == OSH_OK);
 
     *booked = 0;
     for (i = 0; i < rt.npages; ++i) {
