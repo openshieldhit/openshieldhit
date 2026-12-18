@@ -3,6 +3,10 @@
 `detect.dat` defines scoring geometries, quantities, optional filters/settings,
 and output formats.
 
+A scoring geometry is a **passive** overlay: it records what crosses it but does
+not create transport boundaries; only zones from [`geo.dat`](geo.dat.md) do.
+See [`MSCAT`](beam.dat.md#mscat) for how scattering is resolved inside a zone.
+
 ## Geometry types
 
 ### Mesh
