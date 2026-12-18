@@ -541,6 +541,36 @@ simulation-ready state. The directory structure should make that lifecycle clear
 instead of hiding parsing, compilation, and transport responsibilities in one
 place.
 
+### §9.4 Module Ownership
+
+**Rule:** Before adding code to a module, check its `README.md` for what it owns
+and does not own. If the change does not clearly belong there, move it to the
+owning module, or update the ownership note in the same PR.
+
+Expose a module's behavior through narrow interfaces. Callers should not reach
+into its runtime structs or internal helper layers.
+
+**Reason:** Most long-term complexity comes from features crossing module
+boundaries in small, plausible steps. A written ownership boundary makes those
+crossings visible in review.
+
+### §9.5 Policy vs Mechanism
+
+**Rule:** Keep policy decisions in the layer that owns the user-facing behavior,
+and reusable mechanisms below it.
+
+**Examples:**
+
+- CLI flag precedence belongs in the app layer, not in transport.
+- Checkpoint mechanics belong in transport/simulation, not in the CLI parser.
+- Scoring output formatting belongs in `scoring/save/`, not in transport.
+- Physics model choices belong in the physics runtime configuration, not in
+  scoring.
+
+**Reason:** Feature creep often shows up as low-level modules learning about
+user workflows. Keeping policy out of the mechanisms keeps them reusable and
+leaves room for other frontends.
+
 ## §10 No Allocations on the Simulation Hot Path
 
 ### §10.1 Allocation Rule
@@ -677,6 +707,27 @@ direction, and similar.
 **Reason:** OpenShieldHIT is intended as a pedagogical reference. A reader should
 be able to understand not only what the code does, but why, without digging
 through git history.
+
+### §12.3 Public Surface Budget
+
+**Rule:** Every addition to the public surface needs a justification in the PR
+description. Public surface means:
+
+- public headers, types and functions under `include/openshieldhit/`;
+- input-file cards and keywords (`beam.dat`, `geo.dat`, `mat.dat`,
+  `detect.dat`);
+- CLI flags;
+- output formats, BDO tokens and output-file headers.
+
+The addition must have a real use in the same PR. For C API, prefer an internal
+function until a second real caller needs it; an input card or CLI flag needs
+one real use case.
+
+**Reason:** Public surface is expensive even before 1.0: it must be documented,
+tested, and later either supported or removed on purpose. Input files are the
+costliest part, because users keep them long after the code that read them has
+changed. §12.1 is about *changing* existing surface, which is cheap now; this
+rule is about *adding* it, which is not.
 
 ## §13 Source-Code Provenance
 
@@ -820,3 +871,35 @@ The configure output says which path was selected:
 ```
 
 Use the `release` preset for SIMD benchmarking.
+
+## §16 Scope Discipline
+
+### §16.1 One Purpose per PR
+
+**Rule:** A PR has one primary purpose. Do not fold in adjacent features, new
+policy knobs, new output formats or cleanup the purpose does not need. When a
+useful follow-up turns up during the work, open an issue for it (or note it in
+`TODO.md`) instead.
+
+A PR that adds public surface (§12.3) or moves code across module boundaries
+(§9.4) starts from an issue with a short design note: what changes, which
+module owns it, and what is deliberately left out.
+
+**Reason:** Small, single-purpose PRs are easier to review, test, revert and
+document. Follow-ups recorded as issues are not lost, and can be ordered by
+their dependencies.
+
+### §16.2 No Speculative Extension Points
+
+**Rule:** Do not add callback slots, enum variants, struct fields, output tokens,
+or "reserved for future" plumbing unless the PR uses them, or a linked issue
+defines the follow-up that will.
+
+**Exceptions:** A small, self-contained helper in `src/common/` (a math or
+geometry routine with no API commitments) is not an extension point and may
+exist before its first caller. It must have a unit test, so it does not rot
+unnoticed, and §7.1 still applies: check for an existing helper first.
+
+**Reason:** Unused seams create API noise and false constraints on later
+designs. It is easier to add a well-shaped seam when the second real use case
+exists than to maintain a guessed one.

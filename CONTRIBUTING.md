@@ -51,10 +51,13 @@ Beyond formatting, the style rules that clang-format cannot enforce are in
 ## Submitting a patch
 
 1. Fork the repository and create a feature branch off `main`.
-2. Keep commits focused — one logical change per commit.
+2. Keep commits focused — one logical change per commit, and one purpose per
+   pull request. Open an issue for follow-ups you find along the way instead of
+   folding them in (DEVELOPER.md §16.1).
 3. Make sure `ctest` passes locally.
 4. Open a pull request against `main`.  The PR description should explain
-   *why* the change is needed, not just what it does.
+   *why* the change is needed, not just what it does, and justify any new
+   public API, input card, CLI flag or output token (DEVELOPER.md §12.3).
 5. CI runs tests, clang-format, and clang-tidy automatically.  Fix any
    failures before requesting review.
 
