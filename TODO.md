@@ -16,9 +16,11 @@ in the sections below.
   peak. Generalisation:
   - Build a cumulative G(e) = ∫ S de table per material and projectile at
     material compile time, next to the CSDA range, with the √e (LSS) tail
-    below `emin`.
-  - Per step, book DLET as (ρ·[G(e_in) − G(e_out)], ΔE) and TLET as (ΔE, l).
-    Both are exact for any step length.
+    below `emin`. Here e is the energy per nucleon, S the mass stopping power,
+    and ΔE = A·(e_in − e_out) the total energy lost in the step.
+  - Since dE = A·de, per step book DLET as (ρ·A·[G(e_in) − G(e_out)], ΔE) and
+    TLET as (ΔE, l). Both are exact for any step length; a full stop of a ¹²C
+    ion reproduces DLET = 2S₀/3·ρ from [#352].
   - The point deposit becomes the case e_out = 0, which removes its special
     code and the "cutoff above `emin`" limitation in
     `docs/physics/let-averaging.md`.
