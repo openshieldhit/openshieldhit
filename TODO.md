@@ -15,8 +15,8 @@ follow-up issue, and do not add complexity.
   - [x] Follow-up issue: PENELOPE-style truncation of boundary-limited steps
     (with validation and regenerated references), and the Molière core σ
     growing as steps get finer → [#351]
-- [ ] [#311] Multi-format `Output` (fixes [#308]): simplify, then merge.
-  Ready for review.
+- [x] [#311] Multi-format `Output` (fixes [#308]): simplify, then merge.
+  Merged 2026-12-18.
   - [x] `Filename` is **always a stem**: strip a recognised extension, then
     append the canonical extension for each format (decided 2026-12-18)
   - [x] Remove the per-target filename overrides (`TEXT legacy.out BDO run.bdo`)
@@ -34,8 +34,8 @@ follow-up issue, and do not add complexity.
   - [x] Docs: `docs/physics/let-averaging.md`
   - [ ] Follow-up: warn loudly when a `LOADDEDX` curve does not reach e_min
 - [ ] [#329] MCPL phase-space dump ([#328]): keep our parts, drop the vendored library.
-  Ready for review. Whichever of [#311] / [#329] merges second adds
-  `mcpl` → `.mcpl` to the canonical extensions in `osh_scoring_multiformat.c`.
+  `.mcpl` added to the multi-format stem rule after [#311] merged; MCPL must
+  stand alone in its `FileFormat` list.
   - [x] Our own MIT MCPL v3 writer (~320 lines) replaces `src/thirdparty/mcpl`,
     the zlib fallback and the third-party licence notices
   - [ ] Upstream `mcpltool` used in CI only, to round-trip the written files
