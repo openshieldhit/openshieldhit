@@ -10,7 +10,8 @@
  * one cold block requesting K formats into K runtime outputs that share the
  * block's page indices, derives every target's filename from the block's
  * `Filename` stem, resolves the RTDOSE target's single page, and rejects blocks
- * whose targets would collide or misuse RTDOSE.
+ * that misuse RTDOSE, and any two targets (in one block or across blocks) that
+ * resolve to the same file.
  */
 
 #include "scoring/runtime/osh_scoring_multiformat.h"
@@ -45,13 +46,8 @@ static enum osh_status expand_one_block(struct osh_scoring_workspace const *ws,
                                         struct osh_scoring_runtime *rt,
                                         size_t block_idx,
                                         size_t *next);
-static enum osh_status check_block_collisions(struct osh_scoring_workspace const *ws,
-                                              struct osh_scoring_runtime const *rt,
-                                              struct osh_diag_sink const *diag,
-                                              size_t block_idx,
-                                              size_t block_first_extra,
-                                              size_t nformats,
-                                              char const *primary_name);
+static int names_case_equal(char const *a, char const *b);
+static enum osh_status check_output_collisions(struct osh_scoring_runtime const *rt, struct osh_diag_sink const *diag);
 
 /* Canonical filename extension for a (lowercased) format keyword, or NULL when
  * the keyword is not a recognised writer.  Mirrors the save-layer dispatch in
@@ -73,6 +69,9 @@ static char const *format_canonical_ext(char const *fmt) {
     }
     if (strcmp(fmt, "svg") == 0) {
         return ".svg";
+    }
+    if (strcmp(fmt, "mcpl") == 0) {
+        return ".mcpl";
     }
     return NULL;
 }
@@ -111,7 +110,7 @@ static int suffix_case_equal(char const *text, size_t textlen, char const *suffi
  * returned string; returns NULL on allocation failure (the format is validated
  * to be known before this is called). */
 static char *derive_format_filename(char const *stem, char const *fmt) {
-    static char const *const known_ext[] = {".dat", ".txt", ".bdo", ".bdz", ".bin", ".dcm", ".svg"};
+    static char const *const known_ext[] = {".dat", ".txt", ".bdo", ".bdz", ".bin", ".dcm", ".svg", ".mcpl"};
     char const *ext = format_canonical_ext(fmt);
     size_t stemlen;
     size_t base;
@@ -237,38 +236,40 @@ static enum osh_status resolve_rtdose_page(struct osh_scoring_workspace const *w
     return OSH_ENOTSUP;
 }
 
-/* Reject two targets in a block that resolve to the same output path (e.g.
- * "FileFormat TEXT DAT": both canonicalise to .dat). */
-static enum osh_status check_block_collisions(struct osh_scoring_workspace const *ws,
-                                              struct osh_scoring_runtime const *rt,
-                                              struct osh_diag_sink const *diag,
-                                              size_t block_idx,
-                                              size_t block_first_extra,
-                                              size_t nformats,
-                                              char const *primary_name) {
+/* Return 1 when @p a and @p b are equal ignoring ASCII case, else 0. */
+static int names_case_equal(char const *a, char const *b) {
+    while (*a != '\0' && *b != '\0') {
+        if (tolower((unsigned char) *a) != tolower((unsigned char) *b)) {
+            return 0;
+        }
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+/* Reject two runtime outputs that resolve to the same file, within one block
+ * ("FileFormat TEXT DAT": both canonicalise to .dat) or across blocks
+ * ("Filename dump" and "Filename dump.mcpl"): the later save would silently
+ * overwrite the earlier one.  Case is ignored because the default filesystems
+ * on Windows and macOS ignore it. */
+static enum osh_status check_output_collisions(struct osh_scoring_runtime const *rt, struct osh_diag_sink const *diag) {
     size_t a;
     size_t b;
+    char const *na;
+    char const *nb;
 
-    for (a = 0u; a < nformats; ++a) {
-        char const *na;
-
-        if (a == 0u) {
-            na = primary_name;
-        } else {
-            na = rt->outputs[block_first_extra + a - 1u].filename;
+    for (a = 0u; a < rt->noutputs; ++a) {
+        na = rt->outputs[a].filename;
+        if (!na) {
+            continue;
         }
-        for (b = a + 1u; b < nformats; ++b) {
-            char const *nb;
-
-            if (b == 0u) {
-                nb = primary_name;
-            } else {
-                nb = rt->outputs[block_first_extra + b - 1u].filename;
-            }
-            if (na != NULL && nb != NULL && strcmp(na, nb) == 0) {
+        for (b = a + 1u; b < rt->noutputs; ++b) {
+            nb = rt->outputs[b].filename;
+            if (nb != NULL && names_case_equal(na, nb)) {
                 OSH_DIAG_ERRORF(diag,
-                                "Scoring output '%s' requests formats that resolve to the same file '%s'",
-                                output_display_name(&ws->outputs[block_idx]),
+                                "Scoring outputs resolve to the same file '%s'; give each Output block its own "
+                                "Filename stem",
                                 na);
                 return OSH_EINVAL;
             }
@@ -288,7 +289,6 @@ static enum osh_status expand_one_block(struct osh_scoring_workspace const *ws,
     struct osh_scoring_output_def const *cold = &ws->outputs[block_idx];
     char const *stem = cold->filename;
     size_t nf_i = cold->nfileformats;
-    size_t block_first_extra = *next;
     size_t primary_npages_full;
     size_t *primary_pages_full;
     size_t dose_page_index = 0u;
@@ -379,7 +379,7 @@ static enum osh_status expand_one_block(struct osh_scoring_workspace const *ws,
         primary->npages = 1u;
     }
 
-    return check_block_collisions(ws, rt, diag, block_idx, block_first_extra, nf_i, primary->filename);
+    return OSH_OK;
 }
 
 enum osh_status osh_scoring_expand_multiformat_outputs(struct osh_scoring_workspace const *ws,
@@ -420,5 +420,5 @@ enum osh_status osh_scoring_expand_multiformat_outputs(struct osh_scoring_worksp
             return rc;
         }
     }
-    return OSH_OK;
+    return check_output_collisions(rt, diag);
 }

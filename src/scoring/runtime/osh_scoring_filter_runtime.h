@@ -51,6 +51,21 @@ int osh_scoring_page_passes_filters(struct osh_scoring_page_runtime const *page,
                                     struct particle const *part,
                                     struct step const *st);
 
+/**
+ * @brief As osh_scoring_page_passes_filters(), but energy rules (E, ENUC,
+ *        EAMU) compare against @p energy_mev instead of the step's entry
+ *        energy @c st->p[3].
+ *
+ * @details
+ * For estimators that book a particle's state at a point other than the step
+ * start: the MCPL dump records the exit state @c st->q, so it filters on
+ * @c st->q[3] and a recorded particle always satisfies the page's energy cut.
+ */
+int osh_scoring_page_passes_filters_at(struct osh_scoring_page_runtime const *page,
+                                       struct particle const *part,
+                                       struct step const *st,
+                                       double energy_mev);
+
 #ifdef __cplusplus
 }
 #endif

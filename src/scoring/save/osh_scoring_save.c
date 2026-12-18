@@ -5,6 +5,7 @@
 #include "common/osh_diag.h"
 #include "scoring/save/osh_scoring_save_ascii.h"
 #include "scoring/save/osh_scoring_save_bdo2019.h"
+#include "scoring/save/osh_scoring_save_mcpl.h"
 #include "scoring/save/osh_scoring_save_plot.h"
 #include "scoring/save/osh_scoring_save_rtdose.h"
 
@@ -23,6 +24,7 @@ static int fileformat_is_ascii(char const *fileformat);
 static int fileformat_is_bdo2019(char const *fileformat);
 static int fileformat_is_rtdose(char const *fileformat);
 static int fileformat_is_plot(char const *fileformat);
+static int fileformat_is_mcpl(char const *fileformat);
 static char const *fileformat_label(char const *fileformat);
 
 enum osh_status osh_scoring_save(struct osh_scoring_workspace const *ws,
@@ -124,6 +126,8 @@ static enum osh_status save_one_output(struct osh_scoring_workspace const *ws,
         rc = osh_scoring_save_rtdose_output(ws, rt, nstat, output_idx);
     } else if (fileformat_is_plot(fileformat)) {
         rc = osh_scoring_save_plot_output(ws, rt, nstat, output_idx);
+    } else if (fileformat_is_mcpl(fileformat)) {
+        rc = osh_scoring_save_mcpl_output(ws, rt, nstat, output_idx);
     } else {
         rc = OSH_ENOTSUP;
     }
@@ -174,6 +178,13 @@ static int fileformat_is_plot(char const *fileformat) {
         return 0;
     }
     return strcmp(fileformat, "svg") == 0;
+}
+
+static int fileformat_is_mcpl(char const *fileformat) {
+    if (!fileformat) {
+        return 0;
+    }
+    return strcmp(fileformat, "mcpl") == 0;
 }
 
 /* Display label for diagnostics; a NULL runtime format means the default BDO. */

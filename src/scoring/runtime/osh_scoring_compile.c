@@ -111,6 +111,9 @@ static enum osh_scoring_score_kind quantity_to_score_kind(char const *quantity) 
     if (strcmp(quantity, "tbeta") == 0) {
         return OSH_SCORING_SCORE_TBETA;
     }
+    if (strcmp(quantity, "mcpl") == 0) {
+        return OSH_SCORING_SCORE_MCPL;
+    }
     return OSH_SCORING_SCORE_UNKNOWN;
 }
 
@@ -319,6 +322,25 @@ enum osh_status osh_scoring_estimate_memory(struct osh_scoring_workspace const *
                 page_bytes = (n <= UINT64_MAX / bytes_per_bin) ? (n * bytes_per_bin) : UINT64_MAX;
             }
 
+            /* MCPL pages additionally pre-allocate a "MaxRecords" append buffer
+             * (osh_scoring_compile()'s dst_page->mcpl_records), separate from and
+             * on top of the bins-sized acc.data above (bins == 1 for MCPL: Zone
+             * geometry with no differential axis, per Phase 2's validation). */
+            if (kind == OSH_SCORING_SCORE_MCPL) {
+                uint64_t const one_record = (uint64_t) sizeof(struct osh_scoring_mcpl_record);
+                uint64_t const n_records = (uint64_t) page->mcpl_max_records;
+                uint64_t record_bytes = UINT64_MAX; /* saturate rather than wrap */
+
+                if (n_records <= UINT64_MAX / one_record) {
+                    record_bytes = n_records * one_record;
+                }
+                if (page_bytes <= UINT64_MAX - record_bytes) {
+                    page_bytes += record_bytes;
+                } else {
+                    page_bytes = UINT64_MAX;
+                }
+            }
+
             out->accum_bytes =
                 (out->accum_bytes <= UINT64_MAX - page_bytes) ? (out->accum_bytes + page_bytes) : UINT64_MAX;
             out->npages += 1u;
@@ -393,6 +415,27 @@ static enum osh_scoring_diff_kind diff_kind_from_str(char const *s) {
     return OSH_SCORING_DIFF_NONE;
 }
 
+/* @p text, or @p placeholder when @p text is NULL; for diagnostics only. */
+static char const *text_or(char const *text, char const *placeholder) {
+    if (text) {
+        return text;
+    }
+    return placeholder;
+}
+
+/* Return 1 when the Output block lists the (lowercase) format keyword @p fmt
+ * anywhere in its FileFormat card, else 0. */
+static int output_lists_format(struct osh_scoring_output_def const *out, char const *fmt) {
+    size_t k;
+
+    for (k = 0u; k < out->nfileformats; ++k) {
+        if (out->fileformats[k] && strcmp(out->fileformats[k], fmt) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int runtime_supports_geometry(struct osh_scoring_geometry_runtime const *geo) {
     if (!geo) {
         return 0;
@@ -417,6 +460,7 @@ static int runtime_supports_score_kind(enum osh_scoring_score_kind score_kind) {
     case OSH_SCORING_SCORE_TAVGE:
     case OSH_SCORING_SCORE_DBETA:
     case OSH_SCORING_SCORE_TBETA:
+    case OSH_SCORING_SCORE_MCPL:
         return 1;
     default:
         return 0;
@@ -481,14 +525,14 @@ static enum osh_status copy_filter_runtime(struct osh_scoring_filter_runtime *ds
         if (field == OSH_SCORING_FILTER_FIELD_UNKNOWN) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring filter '%s' uses unknown field '%s'",
-                            src->name ? src->name : "(unnamed)",
+                            text_or(src->name, "(unnamed)"),
                             src->rules[i].field);
             return OSH_EINVAL;
         }
         if (op == OSH_SCORING_FILTER_OP_INVALID) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring filter '%s' uses unknown operator '%s'",
-                            src->name ? src->name : "(unnamed)",
+                            text_or(src->name, "(unnamed)"),
                             src->rules[i].op);
             return OSH_EINVAL;
         }
@@ -914,8 +958,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
         if (gidx < 0) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring output '%s' references unknown geometry '%s'",
-                            ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                            ws->outputs[i].geometry_name ? ws->outputs[i].geometry_name : "(null)");
+                            text_or(ws->outputs[i].filename, "(unnamed)"),
+                            text_or(ws->outputs[i].geometry_name, "(null)"));
             rc = OSH_EINVAL;
             goto fail;
         }
@@ -923,9 +967,9 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
         if (!runtime_supports_geometry(&rt->geometries[gidx])) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring output '%s' uses unsupported runtime geometry '%s' (kind=%s)",
-                            ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                            ws->outputs[i].geometry_name ? ws->outputs[i].geometry_name : "(null)",
-                            ws->geometries[gidx].kind ? ws->geometries[gidx].kind : "(unknown)");
+                            text_or(ws->outputs[i].filename, "(unnamed)"),
+                            text_or(ws->outputs[i].geometry_name, "(null)"),
+                            text_or(ws->geometries[gidx].kind, "(unknown)"));
             rc = OSH_ENOTSUP;
             goto fail;
         }
@@ -934,22 +978,91 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
             if (!runtime_supports_score_kind(score_kind)) {
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring output '%s' uses unsupported quantity '%s' for runtime scoring",
-                                ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                                ws->outputs[i].pages[j].quantity ? ws->outputs[i].pages[j].quantity : "(null)");
+                                text_or(ws->outputs[i].filename, "(unnamed)"),
+                                text_or(ws->outputs[i].pages[j].quantity, "(null)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             }
             if (rt->geometries[gidx].geo_kind == OSH_SCORING_GEO_ZONE && score_kind != OSH_SCORING_SCORE_ENERGY
                 && score_kind != OSH_SCORING_SCORE_FLUENCE && score_kind != OSH_SCORING_SCORE_DOSE
                 && score_kind != OSH_SCORING_SCORE_DOSEGY && score_kind != OSH_SCORING_SCORE_DIRTYDOSE
-                && score_kind != OSH_SCORING_SCORE_DIRTYDOSEGY) {
+                && score_kind != OSH_SCORING_SCORE_DIRTYDOSEGY && score_kind != OSH_SCORING_SCORE_MCPL) {
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring output '%s' uses quantity '%s' on Zone geometry '%s'; only Energy, Fluence, "
-                                "Dose, DoseGy, DirtyDose, and DirtyDoseGy are supported for Zone scoring",
-                                ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                                ws->outputs[i].pages[j].quantity ? ws->outputs[i].pages[j].quantity : "(null)",
-                                ws->outputs[i].geometry_name ? ws->outputs[i].geometry_name : "(null)");
+                                "Dose, DoseGy, DirtyDose, DirtyDoseGy, and MCPL are supported for Zone scoring",
+                                text_or(ws->outputs[i].filename, "(unnamed)"),
+                                text_or(ws->outputs[i].pages[j].quantity, "(null)"),
+                                text_or(ws->outputs[i].geometry_name, "(null)"));
                 rc = OSH_ENOTSUP;
+                goto fail;
+            }
+            /* MCPL is a phase-space append stream, not a spatial accumulator: it
+             * needs a Zone (the physical region/plane to dump) and a dedicated
+             * output file it owns exclusively, so require both directions of the
+             * pairing up front rather than discovering a mismatch at save time. */
+            if (score_kind == OSH_SCORING_SCORE_MCPL) {
+                if (rt->geometries[gidx].geo_kind != OSH_SCORING_GEO_ZONE) {
+                    OSH_DIAG_ERRORF(diag,
+                                    "Scoring output '%s': Quantity MCPL requires Geometry Zone",
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
+                    rc = OSH_ENOTSUP;
+                    goto fail;
+                }
+                if (!output_lists_format(&ws->outputs[i], "mcpl")) {
+                    OSH_DIAG_ERRORF(diag,
+                                    "Scoring output '%s': Quantity MCPL requires FileFormat MCPL",
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
+                    rc = OSH_ENOTSUP;
+                    goto fail;
+                }
+                /* The page holds a record stream, not binned data, so no other
+                 * writer can render it; refuse the mix instead of writing an
+                 * all-zero TEXT/BDO file beside the .mcpl. */
+                if (ws->outputs[i].nfileformats != 1u) {
+                    OSH_DIAG_ERRORF(diag,
+                                    "Scoring output '%s': FileFormat MCPL cannot be combined with other formats",
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
+                    rc = OSH_ENOTSUP;
+                    goto fail;
+                }
+                if (ws->outputs[i].npages != 1u) {
+                    OSH_DIAG_ERRORF(diag,
+                                    "Scoring output '%s': an MCPL output must contain exactly one Quantity MCPL page",
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
+                    rc = OSH_ENOTSUP;
+                    goto fail;
+                }
+                if (ws->outputs[i].pages[j].mcpl_max_records == 0u) {
+                    OSH_DIAG_ERRORF(diag,
+                                    "Scoring output '%s': Quantity MCPL requires MaxRecords > 0",
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
+                    rc = OSH_EINVAL;
+                    goto fail;
+                }
+                if (ws->outputs[i].pages[j].diff_nbins > 0u) {
+                    OSH_DIAG_ERRORF(diag,
+                                    "Scoring output '%s': Quantity MCPL does not support a differential axis",
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
+                    rc = OSH_ENOTSUP;
+                    goto fail;
+                }
+            } else if (output_lists_format(&ws->outputs[i], "mcpl")) {
+                OSH_DIAG_ERRORF(diag,
+                                "Scoring output '%s': FileFormat MCPL requires Quantity MCPL",
+                                text_or(ws->outputs[i].filename, "(unnamed)"));
+                rc = OSH_ENOTSUP;
+                goto fail;
+            } else if (ws->outputs[i].pages[j].mcpl_max_records != 0u) {
+                /* MaxRecords attaches to the Quantity line above it, so a card
+                 * written under the wrong one would otherwise be read, stored
+                 * and silently ignored — leaving the MCPL page it was meant for
+                 * with no capacity and the user with no clue why. */
+                OSH_DIAG_ERRORF(diag,
+                                "Scoring output '%s': MaxRecords applies only to a Quantity MCPL page, but follows "
+                                "Quantity '%s'",
+                                text_or(ws->outputs[i].filename, "(unnamed)"),
+                                text_or(ws->outputs[i].pages[j].quantity, "(null)"));
+                rc = OSH_EINVAL;
                 goto fail;
             }
         }
@@ -1087,7 +1200,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                  * on the full flat array. */
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring page '%s': differential axis not supported for averaged quantities",
-                                src_page->quantity ? src_page->quantity : "(unnamed)");
+                                text_or(src_page->quantity, "(unnamed)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             }
@@ -1099,8 +1212,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
             if (dst_page->diff_kind == OSH_SCORING_DIFF_NONE) {
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring page '%s': unknown Diff1Type '%s'",
-                                src_page->quantity ? src_page->quantity : "(unnamed)",
-                                src_page->diff_kind_str ? src_page->diff_kind_str : "(null)");
+                                text_or(src_page->quantity, "(unnamed)"),
+                                text_or(src_page->diff_kind_str, "(null)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             }
@@ -1115,7 +1228,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 if (sidx < 0L) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring page '%s': Diff1Type references unknown Settings '%s'",
-                                    src_page->quantity ? src_page->quantity : "(unnamed)",
+                                    text_or(src_page->quantity, "(unnamed)"),
                                     src_page->diff_kind_sset_name);
                     rc = OSH_ENOTSUP;
                     goto fail;
@@ -1134,8 +1247,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 if (dst_page->diff2_kind == OSH_SCORING_DIFF_NONE) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring page '%s': unknown Diff2Type '%s'",
-                                    src_page->quantity ? src_page->quantity : "(unnamed)",
-                                    src_page->diff2_kind_str ? src_page->diff2_kind_str : "(null)");
+                                    text_or(src_page->quantity, "(unnamed)"),
+                                    text_or(src_page->diff2_kind_str, "(null)"));
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
@@ -1149,7 +1262,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                     if (sidx < 0L) {
                         OSH_DIAG_ERRORF(diag,
                                         "Scoring page '%s': Diff2Type references unknown Settings '%s'",
-                                        src_page->quantity ? src_page->quantity : "(unnamed)",
+                                        text_or(src_page->quantity, "(unnamed)"),
                                         src_page->diff2_kind_sset_name);
                         rc = OSH_ENOTSUP;
                         goto fail;
@@ -1167,6 +1280,30 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
             &dst_page->acc, dst_page->len, dst_page->has_data2, dst_page->variance);
         if (rc != OSH_OK) {
             goto fail;
+        }
+
+        /* MCPL's own append buffer, separate from the generic acc.data above
+         * (Phase 2 already rejected mcpl_max_records == 0 for this score kind).
+         * calloc rather than malloc: mcpl_count == 0 means no record has been
+         * booked, so the buffer's initial content is never read uninitialised. */
+        if (dst_page->score_kind == OSH_SCORING_SCORE_MCPL) {
+            dst_page->acc.mcpl_capacity = src_page->mcpl_max_records;
+            if (dst_page->acc.mcpl_capacity == 0u) {
+                /* Phase 2 above already rejected this, several hundred lines
+                 * away; restate it next to the allocation so the invariant the
+                 * calloc depends on is local and checkable (clang-analyzer
+                 * reads the same distance and reports a 0-byte calloc). */
+                rc = OSH_EINVAL;
+                goto fail;
+            }
+            dst_page->acc.mcpl_records = (struct osh_scoring_mcpl_record *) calloc(dst_page->acc.mcpl_capacity,
+                                                                                   sizeof(*dst_page->acc.mcpl_records));
+            dst_page->acc.mcpl_count = (size_t *) calloc(1u, sizeof(*dst_page->acc.mcpl_count));
+            dst_page->acc.mcpl_overflow = (int *) calloc(1u, sizeof(*dst_page->acc.mcpl_overflow));
+            if (!dst_page->acc.mcpl_records || !dst_page->acc.mcpl_count || !dst_page->acc.mcpl_overflow) {
+                rc = OSH_ENOMEM;
+                goto fail;
+            }
         }
 
         if (src_page->nfilter_names > 0u) {
@@ -1188,7 +1325,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                     } else {
                         OSH_DIAG_ERRORF(diag,
                                         "Scoring page '%s' references unknown filter or settings '%s'",
-                                        src_page->quantity ? src_page->quantity : "(unnamed)",
+                                        text_or(src_page->quantity, "(unnamed)"),
                                         src_page->filter_names[k]);
                         rc = OSH_EINVAL;
                         goto fail;
@@ -1431,6 +1568,29 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
         for (i = 0; i < rt->npages; ++i) {
             rt->master_acc[i] = rt->pages[i].acc;
         }
+    }
+
+    /* Variance batching scores each checkpoint batch into a private accumulator
+     * set and folds it into the master (issue #209).  Those private sets carry
+     * no MCPL append buffer -- osh_scoring_runtime_alloc_accumulator_set() only
+     * allocates the binned arrays -- and osh_scoring_accumulator_merge() refuses
+     * to concatenate records anyway, so an MCPL page in a variance-tracking run
+     * would abort on the first crossing with a bare OSH_ESTATE from the hot
+     * path.  Variance is run-wide (any page enabling it switches every page to
+     * batch scoring), so this is checked here, once, against the finished
+     * runtime rather than per page above.
+     *
+     * Returns directly instead of "goto fail": the scratch that label frees was
+     * already released above and its pointers were not cleared, so jumping there
+     * from here would double-free.  Same reason the ENOMEM paths in this stretch
+     * of the function return directly too. */
+    if (osh_scoring_runtime_has_mcpl_page(rt) && osh_scoring_runtime_tracks_variance(rt)) {
+        OSH_DIAG_ERRORF(diag,
+                        "Quantity MCPL cannot be combined with Variance On: variance batching scores into a private "
+                        "accumulator set, which carries no phase-space append buffer. Drop Variance On, or move the "
+                        "MCPL output to a separate run");
+        osh_scoring_runtime_free(rt);
+        return OSH_ENOTSUP;
     }
 
     osh_scoring_runtime_finalize_ssets(rt);

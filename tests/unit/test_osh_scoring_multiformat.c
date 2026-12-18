@@ -377,6 +377,40 @@ static void test_collision_rejected(void) {
     remove(path);
 }
 
+/* Two Output blocks whose stems resolve to the same file are rejected too:
+ * the later save would silently overwrite the earlier one.  Case is ignored
+ * (Windows and macOS filesystems do); distinct stems still compile. */
+static void test_cross_block_collision_rejected(void) {
+    static char const *const second_stem[] = {"NB_msh.dat", "nb_MSH.TXT", "NB_other"};
+
+    static enum osh_status const expected[] = {OSH_EINVAL, OSH_EINVAL, OSH_OK};
+
+    char quantities[256];
+    char path[512];
+    struct osh_scoring_workspace *ws;
+    struct osh_scoring_runtime rt;
+    size_t i;
+
+    for (i = 0u; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+        ws = NULL;
+        snprintf(quantities,
+                 sizeof(quantities),
+                 "    Quantity Energy\n\nOutput\n    Filename %s\n    FileFormat TEXT\n    Geo MyMesh\n"
+                 "    Quantity Fluence\n",
+                 second_stem[i]);
+        write_temp_detect_quantities(path, sizeof(path), "FileFormat TEXT", quantities);
+        ASSERT_TRUE(osh_scoring_setup_from_path(path, NULL, &ws) == OSH_OK);
+        ASSERT_TRUE(ws->noutputs == 2u);
+
+        memset(&rt, 0, sizeof(rt));
+        ASSERT_TRUE(osh_scoring_compile(ws, NULL, &rt) == expected[i]);
+
+        osh_scoring_runtime_free(&rt);
+        osh_scoring_workspace_free(ws);
+        remove(path);
+    }
+}
+
 /* In a mixed block RTDOSE keeps only one dose page; other targets keep all pages. */
 static void test_rtdose_mixed_uses_dose(void) {
     char path[512];
@@ -495,6 +529,7 @@ int main(void) {
     test_writes_all_files();
     test_partial_write_best_effort();
     test_collision_rejected();
+    test_cross_block_collision_rejected();
     test_rtdose_mixed_uses_dose();
     test_rtdose_single_format_nondose_ok();
     test_rtdose_single_format_multipage_rejected();

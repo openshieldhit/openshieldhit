@@ -159,7 +159,8 @@ struct osh_scoring_workspace {
  * output sharing the same pages (see @ref osh_scoring_compile), so scoring memory
  * never grows with the number of formats.  `filename` is always a stem: a
  * recognised trailing extension is stripped and the canonical extension of each
- * format is appended (`.dat` TEXT, `.bdo` BDO, `.dcm` RTDOSE, `.svg` SVG).
+ * format is appended (`.dat` TEXT, `.bdo` BDO, `.dcm` RTDOSE, `.svg` SVG,
+ * `.mcpl` MCPL).
  */
 struct osh_scoring_output_def {
     char *filename;      /* Output file stem; the extension is derived per format. */
@@ -194,6 +195,10 @@ struct osh_scoring_page_def {
      * the diff1 LET/QEFF axis — written as "Diff1Type DEDX in_Si".
      * NULL means use the transport medium (default). */
     char *diff_kind_sset_name; /* Optional Settings name for diff1 axis SP override (owned). */
+    /* "MaxRecords <N>" — required for "Quantity MCPL" pages (0 = unset, a compile-time
+     * error for that quantity); the pre-allocated capacity of the MCPL phase-space
+     * append buffer. Unused by every other quantity. */
+    size_t mcpl_max_records;
 };
 
 /* ---- Geometry ------------------------------------------------------------ */

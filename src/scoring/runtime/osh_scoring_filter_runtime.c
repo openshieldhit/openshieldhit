@@ -9,15 +9,23 @@ static int filter_compare_int(unsigned int lhs, enum osh_scoring_filter_op op, u
 static int filter_compare_double(double lhs, enum osh_scoring_filter_op op, double rhs);
 static int filter_rule_passes(struct osh_scoring_filter_runtime_rule const *rule,
                               struct particle const *part,
-                              struct step const *st);
+                              struct step const *st,
+                              double energy_mev);
 
 int osh_scoring_page_passes_filters(struct osh_scoring_page_runtime const *page,
                                     struct particle const *part,
                                     struct step const *st) {
+    return osh_scoring_page_passes_filters_at(page, part, st, st->p[3]);
+}
+
+int osh_scoring_page_passes_filters_at(struct osh_scoring_page_runtime const *page,
+                                       struct particle const *part,
+                                       struct step const *st,
+                                       double energy_mev) {
     size_t i;
 
     for (i = 0; i < page->nflat_rules; ++i) {
-        if (!filter_rule_passes(&page->flat_rules[i], part, st)) {
+        if (!filter_rule_passes(&page->flat_rules[i], part, st, energy_mev)) {
             return 0;
         }
     }
@@ -80,11 +88,9 @@ static int filter_compare_double(double lhs, enum osh_scoring_filter_op op, doub
  */
 static int filter_rule_passes(struct osh_scoring_filter_runtime_rule const *rule,
                               struct particle const *part,
-                              struct step const *st) {
-    double energy_mev;
+                              struct step const *st,
+                              double energy_mev) {
     double mass_amu;
-
-    energy_mev = st->p[3];
 
     switch (rule->field) {
     case OSH_SCORING_FILTER_FIELD_ID:
