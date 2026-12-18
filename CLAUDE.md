@@ -68,6 +68,7 @@ owns it. The § is the authority — read it before relying on the one-liner her
 - `double const *p`, **not** `const double *p`. — §2.2
 - **No non-portable APIs** — Windows is a target. Avoid POSIX-only APIs (`strcasecmp`/`<strings.h>`, `mkdtemp`, `getpid`, `<unistd.h>`, `<sys/stat.h>`) and also `<threads.h>` (C11 threads; not implemented in MSVC). See the banned-API table, §11.1.
 - **No heap allocation on the hot path** — nothing under `osh_scoring_score_step()` / `osh_transport_step()` may `malloc`/`calloc`/`realloc`/`free`. Pre-allocate at setup; scratch/counters are caller-owned (per-worker). — §10
+- **No `==` / `!=` between computed floats** — use a scaled tolerance; exact compares only for sentinels, zero guards, integer-ness and copies. — §7.4
 - **Return conventions don't mix:** predicates return `int` (1 = yes); operations return `enum osh_status` (`OSH_OK = 0` = success). Do not confuse the two. — §5
 - Naming: public functions use the `osh_` prefix; file-local helpers are `static` and unprefixed; `static inline` helpers use a leading `_`. — §6.1
 - Case-insensitive keywords: lowercase once at parse time with `osh_lower_inplace()`, then `strcmp` — never `strcasecmp`. — §11.2

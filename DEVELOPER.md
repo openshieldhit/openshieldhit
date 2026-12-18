@@ -414,6 +414,47 @@ local `938.272...` literal.
 **Exceptions:** Small arithmetic literals directly tied to local logic, such as
 `+1` for NUL terminator sizing, are acceptable when obvious and local.
 
+### §7.4 Floating-Point Comparisons
+
+**Rule:** Do not use `==` or `!=` to decide whether two computed
+floating-point values are equal. Compare against a tolerance scaled to the
+quantities involved, usually relative, or absolute with a stated scale
+(length, energy, ...), and say in a comment what happens on each side of it.
+
+**Exceptions:** An exact comparison is fine when the value is exact by
+construction:
+
+- A sentinel the code itself assigned, or an input value whose exact zero
+  carries a meaning: `rho == 0.0` for vacuum, a `0.0` "not given" default,
+  `±HUGE_VAL`.
+- A guard against an exact zero before a division or logarithm, where the code
+  after it is well conditioned for any non-zero value.
+- Integer-ness tests such as `x == floor(x)`.
+- Comparing a value with an unmodified copy of itself, such as two parsed
+  configurations or a `strtod()` round-trip check.
+- Tests asserting bit-exact reproducibility.
+
+**Example:** Prefer
+
+```c
+if (fabs(r1 - r2) <= rtol * fmax(r1, r2)) { /* radii equal to rtol: cylinder */
+```
+
+over
+
+```c
+if (r1 == r2) { /* misses r2 = r1 + 1 ulp */
+```
+
+**Reason:** Values that are equal in exact arithmetic are rarely equal after
+rounding, so a branch on `a == b` takes the wrong side for nearly equal inputs,
+often the ill-conditioned one. A TRC body tested its radii with `r1 == r2`:
+for r1 = 1 and r2 = 1 + 2⁻⁵² it built a cone whose apex sat 4.5·10¹⁵ cm away,
+and an interior point fell outside (#363).
+
+To audit, build with `-Wfloat-equal`. It also reports the exceptions above,
+so it is not enabled by default.
+
 ## §8 Public Headers and C++ Consumers
 
 ### §8.1 Include Guards
