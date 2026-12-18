@@ -1,0 +1,4 @@
+# The LOADDEDX table starts at emin = 0.025 MeV/u: no warning (#356).
+Material Water
+    ICRU 276
+    LOADDEDX ../../cases/04_simple_loaddedx/Water.txt

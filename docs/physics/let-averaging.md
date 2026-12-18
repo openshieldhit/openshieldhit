@@ -113,4 +113,5 @@ The stopping-power model and the averaging are kept separate:
   above `emin`, which is an approximation.
 - `LOADDEDX` curves that start above `emin` are held flat down to the grid
   floor, which makes S_min, and every tail value anchored on it, wrong. The
-  material compile step should warn when a curve does not reach `emin`.
+  material parser warns once per `LOADDEDX` card when this happens (#356);
+  the numbers are unchanged.
