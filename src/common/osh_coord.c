@@ -198,9 +198,17 @@ int osh_coord_trans_pos(struct position const *p, struct position *pt, double co
  * @param[in]  *m . 4x4 double precision matrix entries
  * @param[out] *im . 4x4 double precision inverse matrix
  *
- * @returns 1 or 0 if determinant is 0
+ * @details Cofactor expansion, kept free of any conditioning test so it stays
+ * fast. The caller must pass a well-conditioned matrix, e.g. an affine
+ * transform with a non-degenerate rotation/scale part. Only an exactly zero
+ * determinant is detected: a matrix that is singular up to rounding has a
+ * determinant of rounding noise, not 0, and is "inverted" into huge, meaningless
+ * entries. Guard such input before calling.
  *
- * @śee https://stackoverflow.com/questions/1148309/inverting-a-4x4-matrix
+ * @returns 1, or 0 if the determinant is exactly 0 (@p im then holds the
+ * unscaled cofactors)
+ *
+ * @see https://stackoverflow.com/questions/1148309/inverting-a-4x4-matrix
  *
  * @author MESA library, adaptions by Niels Bassler
  *
@@ -259,7 +267,9 @@ int osh_invert_matrix(double const m[16], double im[16]) {
 
     det = m[0] * im[0] + m[1] * im[4] + m[2] * im[8] + m[3] * im[12];
 
-    if (det == 0) {
+    /* Zero guard before the division only (DEVELOPER.md §7.4); conditioning
+     * is the caller's responsibility, see above. */
+    if (det == 0.0) {
         return 0;
     }
 
