@@ -19,9 +19,9 @@
     } while (0)
 
 #define DETECT_PATH "osh_scoring_save_detect.tmp"
-#define ASCII_PATH "out_ascii.txt"
+#define ASCII_PATH "out_ascii.dat"
 #define BDO_PATH "out_binary.bdo"
-#define CYL_ASCII_PATH "out_cyl_ascii.txt"
+#define CYL_ASCII_PATH "out_cyl_ascii.dat"
 #define CYL_BDO_PATH "out_cyl_binary.bdo"
 #define BDO_TEST_MAX_PAYLOAD 4096u
 
@@ -139,7 +139,7 @@ static void test_save_cyl_ascii_and_bdo(void) {
                               "    Z 0 2 2\n"
                               "\n"
                               "Output\n"
-                              "    Filename out_cyl_ascii.txt\n"
+                              "    Filename out_cyl_ascii.dat\n"
                               "    FileFormat ASCII\n"
                               "    Geo G\n"
                               "    Quantity ENERGY\n"
@@ -222,7 +222,7 @@ static void test_save_ascii_rejects_mixed_diff_layout(void) {
                               "    Z 0 1 1\n"
                               "\n"
                               "Output\n"
-                              "    Filename out_bad_ascii.txt\n"
+                              "    Filename out_bad_ascii.dat\n"
                               "    FileFormat ASCII\n"
                               "    Geo G\n"
                               "    Quantity FLUENCE\n"
@@ -253,7 +253,7 @@ static void test_save_ascii_rejects_mixed_diff_layout(void) {
     osh_scoring_runtime_free(&rt);
     osh_scoring_workspace_free(ws);
     remove(DETECT_PATH);
-    remove("out_bad_ascii.txt");
+    remove("out_bad_ascii.dat");
 }
 
 static void test_save_bdo2019_diff_log_units(void) {
@@ -360,7 +360,7 @@ static void test_save_zone_ascii_and_bdo(void) {
                               "    Volume 4.0\n"
                               "\n"
                               "Output\n"
-                              "    Filename out_zone_ascii.txt\n"
+                              "    Filename out_zone_ascii.dat\n"
                               "    FileFormat ASCII\n"
                               "    Geo Z\n"
                               "    Quantity Energy\n"
@@ -438,7 +438,7 @@ static void test_save_zone_ascii_and_bdo(void) {
     rc = osh_scoring_save(ws, &rt, 10u);
     ASSERT_TRUE(rc == OSH_OK);
 
-    fp = fopen("out_zone_ascii.txt", "r");
+    fp = fopen("out_zone_ascii.dat", "r");
     ASSERT_TRUE(fp != NULL);
     saw_zone_header = 0;
     saw_zone_bin = 0;
@@ -477,7 +477,7 @@ static void test_save_zone_ascii_and_bdo(void) {
     osh_scoring_runtime_free(&rt);
     osh_scoring_workspace_free(ws);
     remove(DETECT_PATH);
-    remove("out_zone_ascii.txt");
+    remove("out_zone_ascii.dat");
     remove("out_zone_binary.bdo");
 }
 
@@ -489,7 +489,7 @@ int main(void) {
                               "    Z 0 2 2\n"
                               "\n"
                               "Output\n"
-                              "    Filename out_ascii.txt\n"
+                              "    Filename out_ascii.dat\n"
                               "    FileFormat ASCII\n"
                               "    Geo G\n"
                               "    Quantity ENERGY\n"

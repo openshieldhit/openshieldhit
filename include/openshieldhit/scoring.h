@@ -151,13 +151,21 @@ struct osh_scoring_workspace {
  * @brief Parsed output definition from `detect.dat`.
  *
  * @details
- * Each Output block maps to one output file.  `fileformat` is the format
- * keyword as written (e.g. "BDO", "TEXT"); NULL means unset (default BDO).
+ * Each Output block scores one page-set (geometry + quantities) and may write it
+ * out in one *or several* formats.  `fileformats` holds the requested format
+ * keywords, lowercased (e.g. "bdo", "text"); an empty list means the default
+ * BDO.  The page accumulators are compiled **once** regardless of how many
+ * formats are requested — every requested format becomes a lightweight runtime
+ * output sharing the same pages (see @ref osh_scoring_compile), so scoring memory
+ * never grows with the number of formats.  `filename` is always a stem: a
+ * recognised trailing extension is stripped and the canonical extension of each
+ * format is appended (`.dat` TEXT, `.bdo` BDO, `.dcm` RTDOSE, `.svg` SVG).
  */
 struct osh_scoring_output_def {
-    char *filename;      /* Output file name. */
+    char *filename;      /* Output file stem; the extension is derived per format. */
     char *geometry_name; /* Referenced geometry name. */
-    char *fileformat;    /* Optional format keyword. */
+    char **fileformats;  /* Requested format keywords, lowercase (owned); empty = default BDO. */
+    size_t nfileformats; /* Number of requested output formats. */
     struct osh_scoring_page_def *pages;
     size_t npages;
 };
