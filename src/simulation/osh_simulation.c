@@ -707,14 +707,17 @@ enum osh_status osh_simulation_run(struct osh_simulation *sim) {
          * transport path funnels through this one return. */
         struct osh_scoring_page_runtime const *full = osh_scoring_runtime_mcpl_full_page(&sim->scoring_runtime);
         if (full) {
-            char const *fname = (full->output_idx < sim->scoring_runtime.noutputs)
-                                    ? sim->scoring_runtime.outputs[full->output_idx].filename
-                                    : NULL;
+            char const *fname = "(unnamed)";
+
+            if (full->output_idx < sim->scoring_runtime.noutputs
+                && sim->scoring_runtime.outputs[full->output_idx].filename) {
+                fname = sim->scoring_runtime.outputs[full->output_idx].filename;
+            }
             OSH_DIAG_ERRORF(sim->diag,
                             "scoring: MCPL output '%s' ran out of records after %zu of MaxRecords %zu; raise "
                             "MaxRecords in detect.dat (%zu B per record). The run is aborted without saving, so "
                             "this output is written only as far as an earlier periodic dump got",
-                            fname ? fname : "(unnamed)",
+                            fname,
                             *full->acc.mcpl_count,
                             full->acc.mcpl_capacity,
                             sizeof(struct osh_scoring_mcpl_record));

@@ -329,9 +329,16 @@ enum osh_status osh_scoring_estimate_memory(struct osh_scoring_workspace const *
             if (kind == OSH_SCORING_SCORE_MCPL) {
                 uint64_t const one_record = (uint64_t) sizeof(struct osh_scoring_mcpl_record);
                 uint64_t const n_records = (uint64_t) page->mcpl_max_records;
-                uint64_t const record_bytes =
-                    (n_records <= UINT64_MAX / one_record) ? (n_records * one_record) : UINT64_MAX;
-                page_bytes = (page_bytes <= UINT64_MAX - record_bytes) ? (page_bytes + record_bytes) : UINT64_MAX;
+                uint64_t record_bytes = UINT64_MAX; /* saturate rather than wrap */
+
+                if (n_records <= UINT64_MAX / one_record) {
+                    record_bytes = n_records * one_record;
+                }
+                if (page_bytes <= UINT64_MAX - record_bytes) {
+                    page_bytes += record_bytes;
+                } else {
+                    page_bytes = UINT64_MAX;
+                }
             }
 
             out->accum_bytes =
@@ -406,6 +413,14 @@ static enum osh_scoring_diff_kind diff_kind_from_str(char const *s) {
         return OSH_SCORING_DIFF_QEFF;
     }
     return OSH_SCORING_DIFF_NONE;
+}
+
+/* @p text, or @p placeholder when @p text is NULL; for diagnostics only. */
+static char const *text_or(char const *text, char const *placeholder) {
+    if (text) {
+        return text;
+    }
+    return placeholder;
 }
 
 /* Return 1 when the Output block lists the (lowercase) format keyword @p fmt
@@ -510,14 +525,14 @@ static enum osh_status copy_filter_runtime(struct osh_scoring_filter_runtime *ds
         if (field == OSH_SCORING_FILTER_FIELD_UNKNOWN) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring filter '%s' uses unknown field '%s'",
-                            src->name ? src->name : "(unnamed)",
+                            text_or(src->name, "(unnamed)"),
                             src->rules[i].field);
             return OSH_EINVAL;
         }
         if (op == OSH_SCORING_FILTER_OP_INVALID) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring filter '%s' uses unknown operator '%s'",
-                            src->name ? src->name : "(unnamed)",
+                            text_or(src->name, "(unnamed)"),
                             src->rules[i].op);
             return OSH_EINVAL;
         }
@@ -943,8 +958,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
         if (gidx < 0) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring output '%s' references unknown geometry '%s'",
-                            ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                            ws->outputs[i].geometry_name ? ws->outputs[i].geometry_name : "(null)");
+                            text_or(ws->outputs[i].filename, "(unnamed)"),
+                            text_or(ws->outputs[i].geometry_name, "(null)"));
             rc = OSH_EINVAL;
             goto fail;
         }
@@ -952,9 +967,9 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
         if (!runtime_supports_geometry(&rt->geometries[gidx])) {
             OSH_DIAG_ERRORF(diag,
                             "Scoring output '%s' uses unsupported runtime geometry '%s' (kind=%s)",
-                            ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                            ws->outputs[i].geometry_name ? ws->outputs[i].geometry_name : "(null)",
-                            ws->geometries[gidx].kind ? ws->geometries[gidx].kind : "(unknown)");
+                            text_or(ws->outputs[i].filename, "(unnamed)"),
+                            text_or(ws->outputs[i].geometry_name, "(null)"),
+                            text_or(ws->geometries[gidx].kind, "(unknown)"));
             rc = OSH_ENOTSUP;
             goto fail;
         }
@@ -963,8 +978,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
             if (!runtime_supports_score_kind(score_kind)) {
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring output '%s' uses unsupported quantity '%s' for runtime scoring",
-                                ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                                ws->outputs[i].pages[j].quantity ? ws->outputs[i].pages[j].quantity : "(null)");
+                                text_or(ws->outputs[i].filename, "(unnamed)"),
+                                text_or(ws->outputs[i].pages[j].quantity, "(null)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             }
@@ -975,9 +990,9 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring output '%s' uses quantity '%s' on Zone geometry '%s'; only Energy, Fluence, "
                                 "Dose, DoseGy, DirtyDose, DirtyDoseGy, and MCPL are supported for Zone scoring",
-                                ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                                ws->outputs[i].pages[j].quantity ? ws->outputs[i].pages[j].quantity : "(null)",
-                                ws->outputs[i].geometry_name ? ws->outputs[i].geometry_name : "(null)");
+                                text_or(ws->outputs[i].filename, "(unnamed)"),
+                                text_or(ws->outputs[i].pages[j].quantity, "(null)"),
+                                text_or(ws->outputs[i].geometry_name, "(null)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             }
@@ -989,14 +1004,14 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 if (rt->geometries[gidx].geo_kind != OSH_SCORING_GEO_ZONE) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': Quantity MCPL requires Geometry Zone",
-                                    ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
                 if (!output_lists_format(&ws->outputs[i], "mcpl")) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': Quantity MCPL requires FileFormat MCPL",
-                                    ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
@@ -1006,35 +1021,35 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 if (ws->outputs[i].nfileformats != 1u) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': FileFormat MCPL cannot be combined with other formats",
-                                    ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
                 if (ws->outputs[i].npages != 1u) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': an MCPL output must contain exactly one Quantity MCPL page",
-                                    ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
                 if (ws->outputs[i].pages[j].mcpl_max_records == 0u) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': Quantity MCPL requires MaxRecords > 0",
-                                    ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
                     rc = OSH_EINVAL;
                     goto fail;
                 }
                 if (ws->outputs[i].pages[j].diff_nbins > 0u) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring output '%s': Quantity MCPL does not support a differential axis",
-                                    ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                                    text_or(ws->outputs[i].filename, "(unnamed)"));
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
             } else if (output_lists_format(&ws->outputs[i], "mcpl")) {
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring output '%s': FileFormat MCPL requires Quantity MCPL",
-                                ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)");
+                                text_or(ws->outputs[i].filename, "(unnamed)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             } else if (ws->outputs[i].pages[j].mcpl_max_records != 0u) {
@@ -1045,8 +1060,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring output '%s': MaxRecords applies only to a Quantity MCPL page, but follows "
                                 "Quantity '%s'",
-                                ws->outputs[i].filename ? ws->outputs[i].filename : "(unnamed)",
-                                ws->outputs[i].pages[j].quantity ? ws->outputs[i].pages[j].quantity : "(null)");
+                                text_or(ws->outputs[i].filename, "(unnamed)"),
+                                text_or(ws->outputs[i].pages[j].quantity, "(null)"));
                 rc = OSH_EINVAL;
                 goto fail;
             }
@@ -1185,7 +1200,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                  * on the full flat array. */
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring page '%s': differential axis not supported for averaged quantities",
-                                src_page->quantity ? src_page->quantity : "(unnamed)");
+                                text_or(src_page->quantity, "(unnamed)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             }
@@ -1197,8 +1212,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
             if (dst_page->diff_kind == OSH_SCORING_DIFF_NONE) {
                 OSH_DIAG_ERRORF(diag,
                                 "Scoring page '%s': unknown Diff1Type '%s'",
-                                src_page->quantity ? src_page->quantity : "(unnamed)",
-                                src_page->diff_kind_str ? src_page->diff_kind_str : "(null)");
+                                text_or(src_page->quantity, "(unnamed)"),
+                                text_or(src_page->diff_kind_str, "(null)"));
                 rc = OSH_ENOTSUP;
                 goto fail;
             }
@@ -1213,7 +1228,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 if (sidx < 0L) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring page '%s': Diff1Type references unknown Settings '%s'",
-                                    src_page->quantity ? src_page->quantity : "(unnamed)",
+                                    text_or(src_page->quantity, "(unnamed)"),
                                     src_page->diff_kind_sset_name);
                     rc = OSH_ENOTSUP;
                     goto fail;
@@ -1232,8 +1247,8 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                 if (dst_page->diff2_kind == OSH_SCORING_DIFF_NONE) {
                     OSH_DIAG_ERRORF(diag,
                                     "Scoring page '%s': unknown Diff2Type '%s'",
-                                    src_page->quantity ? src_page->quantity : "(unnamed)",
-                                    src_page->diff2_kind_str ? src_page->diff2_kind_str : "(null)");
+                                    text_or(src_page->quantity, "(unnamed)"),
+                                    text_or(src_page->diff2_kind_str, "(null)"));
                     rc = OSH_ENOTSUP;
                     goto fail;
                 }
@@ -1247,7 +1262,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                     if (sidx < 0L) {
                         OSH_DIAG_ERRORF(diag,
                                         "Scoring page '%s': Diff2Type references unknown Settings '%s'",
-                                        src_page->quantity ? src_page->quantity : "(unnamed)",
+                                        text_or(src_page->quantity, "(unnamed)"),
                                         src_page->diff2_kind_sset_name);
                         rc = OSH_ENOTSUP;
                         goto fail;
@@ -1310,7 +1325,7 @@ enum osh_status osh_scoring_compile(struct osh_scoring_workspace const *ws,
                     } else {
                         OSH_DIAG_ERRORF(diag,
                                         "Scoring page '%s' references unknown filter or settings '%s'",
-                                        src_page->quantity ? src_page->quantity : "(unnamed)",
+                                        text_or(src_page->quantity, "(unnamed)"),
                                         src_page->filter_names[k]);
                         rc = OSH_EINVAL;
                         goto fail;
