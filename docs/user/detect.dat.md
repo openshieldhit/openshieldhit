@@ -114,10 +114,12 @@ the same block.
 - A non-canonical extension is replaced: `Filename idd.txt` + `FileFormat TEXT`
   writes `idd.dat`.
 - Every word after `FileFormat` must be a format keyword (`TEXT/ASCII/TXT/DAT`,
-  `BDO/BDO2019/BINARY/BIN`, `RTDOSE`, `SVG`), so a misspelled format is reported
-  as an error. Formats may be split over several `FileFormat` lines.
-- Two formats that resolve to the same file (`FileFormat TEXT DAT`) are rejected.
-  To write a file under another name, rename it after the run.
+  `BDO/BDO2019/BINARY/BIN`, `RTDOSE`, `SVG`, `MCPL`), so a misspelled format is
+  reported as an error. Formats may be split over several `FileFormat` lines.
+- Two outputs that resolve to the same file are rejected, whether in one block
+  (`FileFormat TEXT DAT`) or in two (`Filename dose.txt` and `Filename dose.dat`,
+  both TEXT). Names that differ only in case count as the same file. To write a
+  file under another name, rename it after the run.
 
 `RTDOSE` writes exactly **one** page (grid) into the `.dcm`, so which page it uses
 depends on how the block is written:
