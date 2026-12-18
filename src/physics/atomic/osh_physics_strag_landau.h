@@ -17,7 +17,8 @@
  * osh_physics_strag_landau_coeffs.h by tools/vavilov_fit) are
  * OpenShieldHIT-specific, regenerated from the distribution.
  *
- * The caller forms ΔE = ξ·(λ − λ̄) and adds it to the CSDA mean loss.
+ * The caller forms ΔE = ξ·(λ − ⟨λ⟩), with ⟨λ⟩ this sampler's own mean
+ * (osh_physics_strag_landau_lambda_mean), and adds it to the CSDA mean loss.
  *
  * Pure function of u: no RNG, no state (RNG draw stays in the caller).
  *
@@ -38,6 +39,21 @@ extern "C" {
  * @returns λ (dimensionless).
  */
 double osh_physics_strag_landau_lambda(double u);
+
+/**
+ * @brief Mean ⟨λ⟩ of this sampler over u ∈ (0, 1).
+ *
+ * @details The Landau distribution has no finite mean; the sampler's mean is
+ * finite only because u is clamped to [OSH_LAN_UMIN, OSH_LAN_UMAX], and it does
+ * not depend on κ or β².  Subtracting it keeps the Landau branch mean-preserving,
+ * but it differs from the Vavilov λ̄(κ, β²) that the physical distribution would
+ * have, so the sampled loss peak is shifted by (λ̄ − ⟨λ⟩)·ξ.  Integrated (to
+ * quadrature precision) from the shipped coefficients by
+ * tools/vavilov_fit/emit_landau.py.
+ *
+ * @returns ⟨λ⟩ (dimensionless).
+ */
+double osh_physics_strag_landau_lambda_mean(void);
 
 #ifdef __cplusplus
 }

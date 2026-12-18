@@ -13,7 +13,7 @@ permissions:
 jobs:
   # Build DEB and TGZ packages on Linux
   package-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
     - name: Checkout code
@@ -115,7 +115,7 @@ jobs:
   # Upload all packages to GitHub release (only runs on release events)
   upload-to-release:
     needs: [package-linux, package-macos, package-windows]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.event_name == 'release'
     permissions:
       contents: write
@@ -139,7 +139,7 @@ jobs:
   # Install and verify DEB package works correctly
   test-package:
     needs: package-linux
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
     - name: Download package artifact

@@ -18,7 +18,7 @@ used here to self-validate the integrator.
 """
 
 import numpy as np
-from scipy.integrate import quad, cumulative_trapezoid
+from scipy.integrate import cumulative_trapezoid, quad
 from scipy.special import sici
 
 EULER = 0.5772156649015329
@@ -78,7 +78,7 @@ def _lam_grid(kappa, beta2, n):
     inverse CDF at small κ that a uniform grid over the very wide [lo, hi] span
     badly under-resolves."""
     lo, core_hi, hi = _support(kappa, beta2)
-    n_core = max(4, int(round(0.7 * n)))
+    n_core = max(4, round(0.7 * n))
     n_tail = max(1, n - n_core)
     core = np.linspace(lo, core_hi, n_core)
     if hi <= core_hi:
@@ -97,6 +97,7 @@ def cdf_table(kappa, beta2, n=3000):
     A relative noise floor then zeros any residual roundoff-level pdf so it
     contributes no spurious CDF mass at the corners."""
     from scipy.signal import medfilt
+
     lam = _lam_grid(kappa, beta2, n)
     pdf = np.clip([vavilov_pdf(x, kappa, beta2) for x in lam], 0.0, None)
     pdf = medfilt(pdf, 3)

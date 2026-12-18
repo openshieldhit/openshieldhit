@@ -5,6 +5,7 @@ distribution in vavilov_exact.py."""
 
 import os
 from multiprocessing import Pool
+
 import numpy as np
 from vavilov_exact import ppf
 
@@ -18,11 +19,13 @@ NREF = 6000
 # u grid: dense where λ varies fast (tails); capped at the vavinv valid range
 # u ≤ 0.995 (above that the Vavilov high-loss tail is out of the sampler's range
 # and κ < 0.01 is handled by the Landau sampler anyway).
-U = np.unique(np.concatenate([
-    np.geomspace(1e-3, 0.05, 10),
-    np.linspace(0.05, 0.95, 31),
-    1.0 - np.geomspace(5e-3, 0.05, 8)[::-1],  # 0.95..0.995
-]))
+U = np.unique(
+    np.concatenate([
+        np.geomspace(1e-3, 0.05, 10),
+        np.linspace(0.05, 0.95, 31),
+        1.0 - np.geomspace(5e-3, 0.05, 8)[::-1],  # 0.95..0.995
+    ])
+)
 
 
 def _ppf_cell(args):
