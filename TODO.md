@@ -1,3 +1,54 @@
+## Stalled PR cleanup (finish before the thermal-neutron work on [#350] starts)
+
+The original authors no longer have time for these, so we finish them ourselves.
+Rule for every PR: merge the smallest correct core, move everything else to a
+follow-up issue, and do not add complexity.
+
+- [x] [#326] MCS lateral step cap (fixes [#325]): merge almost as-is.
+  Merged 2026-12-18.
+  - [x] Justify the 0.2 mm cap with the PENELOPE / Bielajew & Salvat (2001)
+    argument (at least ~10 hinges per track), not with scoring-bin size
+  - [x] Cite Fernández-Varea et al. (1993) for the random hinge; keep
+    Fippel & Soukup (2004) for the overall framework
+  - [x] Docs: "of order 0.2 mm" (θ₀·s is a 1σ scale); cut the `detect.dat.md`
+    paragraph down to the passive-overlay sentence plus a link to `MSCAT`
+  - [x] Follow-up issue: PENELOPE-style truncation of boundary-limited steps
+    (with validation and regenerated references), and the Molière core σ
+    growing as steps get finer → [#351]
+- [ ] [#311] Multi-format `Output` (fixes [#308]): simplify, then merge.
+  Ready for review.
+  - [x] `Filename` is **always a stem**: strip a recognised extension, then
+    append the canonical extension for each format (decided 2026-12-18)
+  - [x] Remove the per-target filename overrides (`TEXT legacy.out BDO run.bdo`)
+  - [x] Keep: one page-set per block (1× memory), best-effort save with a
+    per-file diagnostic, RTDOSE in a mixed block writes the dose page, and
+    two formats that resolve to the same file are an error
+- [x] [#303] Point-deposit DLET/TLET ([#227]): close it and open a new, smaller PR.
+  [#303] closed; replacement [#352] merged 2026-12-18.
+  - [x] Material runtime: helper for the √e (LSS) tail below e_min, giving
+    S₀ = S_min·√(e₀/e_min), R and ∫S dE; leave `osh_material_runtime_sp_lookup()`
+    unchanged
+  - [x] Point scorer: DLET books (∫S dE, ΔE), TLET books (ΔE, R/ρ), which gives
+    DLET = 2S₀/3 and TLET = S₀/2; no new tables and no A-scaling
+  - [x] Tests: a recoil at 5 keV/u, independence of A at fixed e (³He vs ⁴He)
+  - [x] Docs: `docs/physics/let-averaging.md`
+  - [ ] Follow-up: warn loudly when a `LOADDEDX` curve does not reach e_min
+- [ ] [#329] MCPL phase-space dump ([#328]): keep our parts, drop the vendored library.
+  Ready for review. Whichever of [#311] / [#329] merges second adds
+  `mcpl` → `.mcpl` to the canonical extensions in `osh_scoring_multiformat.c`.
+  - [x] Our own MIT MCPL v3 writer (~320 lines) replaces `src/thirdparty/mcpl`,
+    the zlib fallback and the third-party licence notices
+  - [ ] Upstream `mcpltool` used in CI only, to round-trip the written files
+    (checked by hand against mcpl 2.2.8; CI job still to add)
+  - [x] An overflow of `MaxRecords` names MCPL and the page, not transport
+  - [x] Parse `MaxRecords` strictly (`strtoull`, end pointer, range check)
+  - [x] Follow-up issues: streaming or chunked flush instead of a fatal
+    `MaxRecords`; a naming roadmap for plane scorers (normal vector instead of
+    upstream/downstream) → [#353], [#354]
+- [ ] Process, from now on: the physics method is settled in the issue before
+  any code is written; reviews mark what blocks the merge and send everything
+  else to a follow-up issue; tests stay proportionate to the change
+
 ## Near-Term API / Architecture
 
 - [ ] Revisit remaining path/file metadata in public cold workspaces
@@ -186,3 +237,16 @@ Positioning in `osh_sim` (manual / current design):
 [#343]: https://github.com/openshieldhit/openshieldhit/issues/343
 [#344]: https://github.com/openshieldhit/openshieldhit/issues/344
 [#230]: https://github.com/openshieldhit/openshieldhit/issues/230
+[#227]: https://github.com/openshieldhit/openshieldhit/issues/227
+[#303]: https://github.com/openshieldhit/openshieldhit/pull/303
+[#308]: https://github.com/openshieldhit/openshieldhit/issues/308
+[#311]: https://github.com/openshieldhit/openshieldhit/pull/311
+[#325]: https://github.com/openshieldhit/openshieldhit/issues/325
+[#326]: https://github.com/openshieldhit/openshieldhit/pull/326
+[#328]: https://github.com/openshieldhit/openshieldhit/issues/328
+[#329]: https://github.com/openshieldhit/openshieldhit/pull/329
+[#350]: https://github.com/openshieldhit/openshieldhit/issues/350
+[#351]: https://github.com/openshieldhit/openshieldhit/issues/351
+[#352]: https://github.com/openshieldhit/openshieldhit/pull/352
+[#353]: https://github.com/openshieldhit/openshieldhit/issues/353
+[#354]: https://github.com/openshieldhit/openshieldhit/issues/354

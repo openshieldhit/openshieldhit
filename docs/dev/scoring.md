@@ -322,7 +322,7 @@ Each estimator owns a trio of handlers, registered in
   form once per bin (÷volume, unit conversion, or two-pass ratio).
 
 A `—` below means the handler is `NULL`: the estimator is not scored on that path
-(`score_point_` needs a track length for FLUENCE/LET), or the accumulator is
+(`score_point_` needs a track length for FLUENCE/QEFF), or the accumulator is
 already final (`postprocess_` for ENERGY/COUNT unless the page is differential).
 The scorer deposits the extensive quantity; geometry-specific normalisation
 (÷volume via `geo->bin_vol_inv`) and differential-axis normalisation (÷bin width,
@@ -337,8 +337,8 @@ at score time and never at save.
 | `DOSEGY`  | `osh_scoring_estimator_step_dose`    | `osh_scoring_estimator_point_dose`  | `postprocess_dosegy` | as `DOSE` → ÷volume, ×`OSH_MEVG2GY` [Gy] |
 | `DIRTYDOSE`   | `osh_scoring_estimator_step_dirtydose` | `osh_scoring_estimator_point_dirtydose` | `postprocess_volume` | as `DOSE`, gated on mass-LET > threshold → ÷volume [MeV/g] |
 | `DIRTYDOSEGY` | `osh_scoring_estimator_step_dirtydose` | `osh_scoring_estimator_point_dirtydose` | `postprocess_dosegy` | as `DIRTYDOSE` → ÷volume, ×`OSH_MEVG2GY` [Gy] |
-| `DLET`    | `osh_scoring_estimator_step_dlet`    | — | `postprocess_ratio` | dose-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
-| `TLET`    | `osh_scoring_estimator_step_tlet`    | — | `postprocess_ratio` | track-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
+| `DLET`    | `osh_scoring_estimator_step_dlet`    | `osh_scoring_estimator_point_dlet` | `postprocess_ratio` | dose-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
+| `TLET`    | `osh_scoring_estimator_step_tlet`    | `osh_scoring_estimator_point_tlet` | `postprocess_ratio` | track-weighted `(LET·w, w)` → `data/data2` [MeV/cm] |
 | `DQEFF`   | `osh_scoring_estimator_step_dqeff`   | — | `postprocess_ratio` | dose-weighted `((z_eff/β)²·w, w)` → `data/data2` |
 | `TQEFF`   | `osh_scoring_estimator_step_tqeff`   | — | `postprocess_ratio` | track-weighted `((z_eff/β)²·w, w)` → `data/data2` |
 | `DAVGE`   | `osh_scoring_estimator_step_davge`   | — | `postprocess_ratio` | dose-weighted `(E_kin·w, w)` → `data/data2` [MeV] |
@@ -351,6 +351,9 @@ at score time and never at save.
 in `osh_scoring_estimator.c` and one row to this table. `osh_scoring_estimator_point_dose` guards
 neutral particles (they book energy but no local dose); `osh_scoring_estimator_point_energy` books
 the whole point energy deposit (equivalent to a unit-length crossing).
+`osh_scoring_estimator_point_dlet`/`_tlet` book the LET of the deposit's full stop
+from its birth energy (DLET = 2S₀/3·ρ, TLET = S₀/2·ρ below the table floor); see
+[LET averaging for point deposits](../physics/let-averaging.md).
 
 !!! note "NKERMA is a registry placeholder (deposit not yet wired)"
     The `NKERMA` row is `{NULL, NULL, postprocess_volume}`: it has neither a

@@ -44,6 +44,37 @@
 #define OSH_TRANSPORT_THETA_MAX_RAD 0.1
 
 /*
+ * Maximum lateral displacement built up within one substep [cm].
+ *
+ * A substep is modelled as a straight leg plus a single deflection, at a
+ * random hinge or (boundary-limited steps) at the step end.  Its lateral
+ * deviation from the true random walk inside the step is of order θ₀(s)·s
+ * (a 1σ scale, not a hard bound).  Capping the step so that θ₀(s)·s ≤ this
+ * value makes long, low-density zones (metre-scale air paths) be crossed in
+ * many substeps instead of one, so MCS is resolved along the path (issue #325).
+ *
+ * The cap is a transport accuracy setting: it controls the *shape* of the
+ * lateral distribution, which a few hinges per track reproduce poorly.
+ * Bielajew & Salvat (2001, Figs. 8-13) show that a single-step distribution
+ * differs manifestly from the analog one, that the artefacts disappear at four
+ * or more steps, and that with ~10 steps per trajectory any difference is
+ * hardly visible; PENELOPE's guidance is likewise smax ≲ 1/10 of the body
+ * thickness.  At 0.2 mm, a 70 MeV proton in air takes ~15 cm per substep, so
+ * 2 m of air gets ~13 hinges.
+ *
+ * The cap only binds where a step would otherwise be long *and* scattering is
+ * non-negligible: in condensed media DELTAE/DEMIN and the zone/voxel
+ * boundaries already force much shorter steps (the tests/reference water IDD
+ * decks are bit-identical with and without it).
+ *
+ * References:
+ * Bielajew AF, Salvat F. Improved electron transport mechanics in the
+ * PENELOPE Monte-Carlo model. Nucl Instrum Methods B. 2001;173(3):332-343.
+ * doi:10.1016/S0168-583X(00)00363-3.
+ */
+#define OSH_TRANSPORT_MCS_LATERAL_MAX_CM 0.02
+
+/*
  * Hard minimum ion kinetic energy [MeV/nucleon].
  * Particles below this threshold are killed regardless of tcut.
  * Set to the runtime SP/range table lower bound OSH_MATERIAL_RUNTIME_EMIN:
@@ -686,11 +717,16 @@ static void ion_step_vacuum(struct ion_step_ctx *ctx) {
 /* ---- Phase 2b: step-length determination --------------------------------- */
 
 /**
- * Determine the substep length as the minimum of three criteria:
+ * Determine the substep length as the minimum of four criteria:
  *   1. boundary_ds     — next geometry boundary in the incident direction
  *   2. ds_csda         — DELTAE fraction of the CSDA range, but never less
  *                        than DEMIN energy loss unless the boundary clips it
  *   3. ds_theta        — maximum step keeping θ₀ ≤ OSH_TRANSPORT_THETA_MAX_RAD
+ *   4. ds_lateral      — maximum step keeping the per-step lateral displacement
+ *                        θ₀·ds ≤ OSH_TRANSPORT_MCS_LATERAL_MAX_CM, so that MCS
+ *                        is resolved along the step rather than lumped into a
+ *                        single deflection a scorer inside the step never sees
+ *                        (issue #325)
  *
  * Sets ctx->preclip_step_len, ctx->preclip_hits_boundary,
  * ctx->preclip_is_csda_limited, ctx->r0, and ctx->e1_target.
@@ -706,6 +742,7 @@ static void ion_step_length(struct ion_step_ctx *ctx,
     double r1_csda;
     double ds_csda;
     double ds_theta;
+    double ds_lateral;
     double z_eff_0;
 
     if (!transport_ctx) {
@@ -748,8 +785,19 @@ static void ion_step_length(struct ion_step_ctx *ctx,
         z_eff_0 = osh_physics_bethe_z_eff(ctx->e0 / ctx->a_proj, (double) ctx->part->z, ctx->a_proj, ctx->mat_z_mean);
         ds_theta = osh_physics_highland_s_theta(
             ctx->e0, ctx->proj_mass_mev, z_eff_0, ctx->rho, ctx->mat_x0_gcm2, OSH_TRANSPORT_THETA_MAX_RAD);
+        /* The log correction is taken at the same macroscopic path scale (r0)
+         * that ion_step_hinge_and_scatter() passes to the sampler, so the cap
+         * and the sampled θ₀ agree on the same Highland evaluation. */
+        ds_lateral = osh_physics_highland_s_lateral(ctx->e0,
+                                                    ctx->proj_mass_mev,
+                                                    z_eff_0,
+                                                    ctx->rho,
+                                                    ctx->r0,
+                                                    ctx->mat_x0_gcm2,
+                                                    OSH_TRANSPORT_MCS_LATERAL_MAX_CM);
     } else {
         ds_theta = 0.0;
+        ds_lateral = 0.0;
     }
 
     ctx->preclip_step_len = ctx->boundary_ds;
@@ -758,6 +806,9 @@ static void ion_step_length(struct ion_step_ctx *ctx,
     }
     if (ds_theta > 0.0 && ds_theta < ctx->preclip_step_len) {
         ctx->preclip_step_len = ds_theta;
+    }
+    if (ds_lateral > 0.0 && ds_lateral < ctx->preclip_step_len) {
+        ctx->preclip_step_len = ds_lateral;
     }
 
     ctx->preclip_hits_boundary = (ctx->boundary_ds - ctx->preclip_step_len <= OSH_TRANSPORT_BOUNDARY_EPS);
@@ -788,12 +839,14 @@ static void ion_step_length(struct ion_step_ctx *ctx,
  * direction there, then clip the post-hinge leg against the zone boundary in
  * the scattered direction.  The actual track length is h + tail_len.
  *
- * The random-hinge method avoids the parallel-boundary pathology of applying
- * MCS only at the step endpoint and distributes the deflection along the step.
+ * The random-hinge method (Fernández-Varea et al. 1993) avoids the
+ * parallel-boundary pathology of applying MCS only at the step endpoint and
+ * distributes the deflection along the step.
  *
  * @par References
- * Fippel M, Soukup M. A Monte Carlo dose calculation algorithm for proton
- * therapy. Med Phys. 2004;31(8):2263-2273. doi:10.1118/1.1769631.
+ * Fernández-Varea JM, Mayol R, Baró J, Salvat F. On the theory and simulation
+ * of multiple elastic scattering of electrons. Nucl Instrum Methods B.
+ * 1993;73(4):447-473. doi:10.1016/0168-583X(93)95827-R.
  */
 static enum osh_status ion_step_hinge_and_scatter(struct ion_step_ctx *ctx,
                                                   struct osh_particle_pool *pool,
