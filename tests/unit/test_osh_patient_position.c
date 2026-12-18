@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 #include "common/osh_patient_position.h"
+#include "common/osh_vect.h"
 #include "test_assert.h"
 
 static void test_from_str_all_positions(void);
@@ -164,14 +165,6 @@ static void test_base_rotation_default_fallback(void) {
             ASSERT_TRUE(nearly(tb_fallback[i][j], tb_hfs[i][j]));
 }
 
-/* Apply a row-major affine matrix: out = M p + t. */
-static void apply_tmatrix(double const tm[16], double const p[3], double out[3]) {
-    int i;
-    for (i = 0; i < 3; i++) {
-        out[i] = (tm[(i * 4) + 0] * p[0]) + (tm[(i * 4) + 1] * p[1]) + (tm[(i * 4) + 2] * p[2]) + tm[(i * 4) + 3];
-    }
-}
-
 /* osh_patient_position_ct_tmatrix() is the one CT matrix shared by transport
  * and scoring (#338). The CT corner t_corner must map to the local origin;
  * with the old scoring sign it landed at 2 M t_corner instead. */
@@ -193,7 +186,7 @@ static void test_ct_tmatrix(void) {
     a[17] = (double) OSH_PP_HFS;
     osh_patient_position_ct_tmatrix(a, 18, tm);
 
-    apply_tmatrix(tm, &a[11], out);
+    osh_vect_trans_point(&a[11], out, tm);
     ASSERT_TRUE(nearly(out[0], 0.0) && nearly(out[1], 0.0) && nearly(out[2], 0.0));
 
     for (i = 0; i < 3; i++) {
@@ -212,7 +205,7 @@ static void test_ct_tmatrix(void) {
     p[0] = a[11];
     p[1] = a[12] + 1.0;
     p[2] = a[13];
-    apply_tmatrix(tm, p, out);
+    osh_vect_trans_point(p, out, tm);
     ASSERT_TRUE(nearly(out[0], 0.0) && nearly(out[1], 0.0) && nearly(out[2], 1.0));
 
     printf("test_ct_tmatrix passed\n");
