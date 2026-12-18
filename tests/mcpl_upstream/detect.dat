@@ -1,0 +1,13 @@
+# MCPL dump of the whole water target of case 14 (zones 001 and 002), read
+# back with upstream mcpl in CI (#357).
+Geometry Zone
+    Name Target
+    Zone 001
+    Zone 002
+
+Output
+    Filename upstream.mcpl
+    FileFormat MCPL
+    Geo Target
+    Quantity MCPL
+    MaxRecords 2000000
