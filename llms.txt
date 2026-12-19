@@ -8,7 +8,7 @@ OpenShieldHIT transports ions (protons, heavier ions) through 3D geometry using 
 ## Key documents
 
 - [README.md](README.md) — overview, build, install, application usage, public C API, repository layout
-- [DEVELOPER.md](DEVELOPER.md) — authoritative numbered coding ruleset (§1–§15): coding style, naming conventions, struct layout rules, C11 portability constraints (no POSIX-only APIs), module dependency rules, CMake presets
+- [DEVELOPER.md](DEVELOPER.md) — authoritative numbered coding ruleset (§1–§16): coding style, naming conventions, struct layout rules, C11 portability constraints (no POSIX-only APIs), module dependency rules, CMake presets
 - [TODO.md](TODO.md) — known open work items; treat as directional, not authoritative (items may be stale)
 - [docs/user/beam.dat.md](docs/user/beam.dat.md) — complete keyword reference for the beam input file
 - [docs/user/detect.dat.md](docs/user/detect.dat.md) — scored quantities (Dose in MeV/g, DoseGy in Gy, Fluence, DLET, TLET, …) and output formats
@@ -65,7 +65,7 @@ tests/fixtures/          small shared input files reused across unit tests
 ## Coding conventions
 
 Coding rules are **not** duplicated here — [`DEVELOPER.md`](DEVELOPER.md) is the
-authoritative, numbered ruleset (§1–§15). Cite a section (e.g. "violates §1")
+authoritative, numbered ruleset (§1–§16). Cite a section (e.g. "violates §1")
 rather than paraphrasing. This map points at the sections agents need most:
 
 - C dialect, K&R top-of-block declarations, initialization — §1

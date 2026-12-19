@@ -12,7 +12,7 @@ For *what the project is* and where things live, read [`llms.txt`](llms.txt) fir
 
 | Document | What it is the source of truth for |
 |---|---|
-| [`DEVELOPER.md`](DEVELOPER.md) | Coding style, struct layout, C11 rules, module/dependency layering, presets — **the** style authority. Organised as numbered rules (§1–§15); cite them (e.g. "violates §1"), don't paraphrase |
+| [`DEVELOPER.md`](DEVELOPER.md) | Coding style, struct layout, C11 rules, module/dependency layering, presets — **the** style authority. Organised as numbered rules (§1–§16); cite them (e.g. "violates §1"), don't paraphrase |
 | [`llms.txt`](llms.txt) | Project overview, source-tree map, unit conventions, SH12A/DICOM notes |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Build prerequisites, formatting, how to submit a patch |
 | [`docs/dev/`](docs/dev/) | Architecture, testing, scoring, coordinates, RNG deep-dives |
@@ -72,6 +72,7 @@ owns it. The § is the authority — read it before relying on the one-liner her
 - **Return conventions don't mix:** predicates return `int` (1 = yes); operations return `enum osh_status` (`OSH_OK = 0` = success). Do not confuse the two. — §5
 - Naming: public functions use the `osh_` prefix; file-local helpers are `static` and unprefixed; `static inline` helpers use a leading `_`. — §6.1
 - Case-insensitive keywords: lowercase once at parse time with `osh_lower_inplace()`, then `strcmp` — never `strcasecmp`. — §11.2
+- **One purpose per PR** — don't fold in adjacent features, knobs or cleanup; open an issue for the follow-up instead. New public surface (API, input card, CLI flag, output token) needs a justification in the PR description. — §16.1, §12.3
 
 ## Where things go
 
