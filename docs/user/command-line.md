@@ -82,7 +82,8 @@ build/bin/openshieldhit --dump-every 10m tests/cases/00_minimal/
 -d, --detect <file>   Override scoring input file
 -o, --outdir <dir>    Override output directory
     --pool-capacity <n>  Live-history pool size (perf knob; 0 = default; physics unchanged,
-                         scored output matches up to FP rounding); also scales the
+                         scored output matches up to FP rounding unless a pool overflows
+                         and drops particles, which is warned about); also scales the
                          neutron pool
     --profile <file>  Write a one-line JSON timing/counter profile to <file>
     --max-time <dur>  Wall-time budget; stop cleanly and save the partial result
