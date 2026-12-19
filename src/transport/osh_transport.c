@@ -57,6 +57,7 @@ static enum osh_status dispatch_transport_family(enum osh_transport_family famil
                                                  struct osh_score_target const *target,
                                                  size_t hist_lo,
                                                  size_t hist_hi,
+                                                 struct osh_transport_ion_progress *ion_progress,
                                                  size_t *ion_completed_out);
 
 /**
@@ -93,7 +94,7 @@ enum osh_status osh_transport_run(struct osh_transport_context *transport_ctx,
     size_t nstat;            /* Requested primary history count for this transport run. */
     size_t replicas;         /* Score-replica partition count; 0 selects the shared-master path. */
     size_t done;             /* Primaries fully completed by the chosen run path. */
-    int neutron_enabled;     /* Cached predicate: neutron pool is present for this run. */
+    int neutron_enabled;     /* Cached predicate: the neutron family runs (pool and nuclear handler present). */
     enum osh_status rc;      /* First failing status from setup or the selected run path. */
 
     if (!transport_ctx) {
@@ -115,20 +116,31 @@ enum osh_status osh_transport_run(struct osh_transport_context *transport_ctx,
         return OSH_EINVAL;
     }
 
-    /* Neutron family: initialise the pool once per run (not per batch/replica, so
-     * its cumulative n_created diagnostic and its allocation survive across ranges;
-     * the neutron pass drains it back to empty at every range anyway). */
-    neutron_enabled = (transport_ctx->neutron_pool != NULL);
+    /* Neutron family: on when there is a pool to bank neutrons into and a
+     * nuclear handler to produce and transport them.  The simulation attaches
+     * the pool even with nuclear reactions off; such a run must keep its single
+     * ion dispatch per range, unsplit by a neutron budget it does not need.
+     * Initialise the pool once per run (not per batch/replica, so its run-total
+     * diagnostics and its allocation survive across ranges; the scheduler drains
+     * it back to empty within every range anyway).  A pool the simulation did not
+     * allocate is sized from the wavefront width, by the same rule the
+     * simulation uses (issue #315). */
+    neutron_enabled = (transport_ctx->neutron_pool != NULL && transport_ctx->nuclear_handler != NULL);
     if (neutron_enabled) {
-        neutron_capacity = (transport_ctx->params.pool_capacity != 0u) ? transport_ctx->params.pool_capacity
-                                                                       : (size_t) OSH_TRANSPORT_POOL_CAPACITY;
         if (transport_ctx->neutron_pool->capacity == 0u) {
+            neutron_capacity = osh_neutron_pool_capacity_for_width(osh_transport_ion_fill_width(transport_ctx));
             rc = osh_neutron_pool_init(transport_ctx->neutron_pool, neutron_capacity);
             if (rc != OSH_OK) {
                 return rc;
             }
         } else {
             osh_neutron_pool_reset(transport_ctx->neutron_pool);
+        }
+        /* Once per run, not per drain: the scheduler drains the pool many
+         * times, and the model's warn-once set should cover the whole run. */
+        rc = osh_neutron_xsec_compile(transport_ctx->diag, &transport_ctx->neutron_xsec);
+        if (rc != OSH_OK) {
+            return rc;
         }
     }
 
@@ -151,6 +163,9 @@ enum osh_status osh_transport_run(struct osh_transport_context *transport_ctx,
          * master before the caller's postprocess + save (issue #230). */
         rc = run_score_replicas(
             transport_ctx, beam_rt, geom_rt, material_rt, score_rt, replicas, neutron_enabled, &done);
+    }
+    if (neutron_enabled) {
+        osh_neutron_xsec_free(&transport_ctx->neutron_xsec);
     }
     if (rc != OSH_OK) {
         return rc;
@@ -340,8 +355,10 @@ static enum osh_status run_master_batched(struct osh_transport_context *transpor
         }
 
         /* A short batch means the inner loop hit a clean stop and drained early;
-         * do not begin another batch. */
-        if (batch_completed < k) {
+         * do not begin another batch.  A stop seen after the batch's last
+         * injection leaves the batch complete, so check the latch as well
+         * (issue #315). */
+        if (batch_completed < k || run_ctl_stop_requested(ctl)) {
             break;
         }
     }
@@ -498,8 +515,10 @@ static enum osh_status run_score_replicas(struct osh_transport_context *transpor
 
         completed_total += completed;
         /* A short range means a clean stop drained it early; do not launch more
-         * replicas (their un-run private sets stay zeroed and merge as identity). */
-        if (completed < hi - lo) {
+         * replicas (their un-run private sets stay zeroed and merge as identity).
+         * A stop seen after the range's last injection leaves it complete, so
+         * check the latch as well (issue #315). */
+        if (completed < hi - lo || run_ctl_stop_requested(transport_ctx->run_control)) {
             break;
         }
     }
@@ -543,23 +562,41 @@ cleanup:
  *
  * @details
  * The inner scheduler, factored out so the outer batch loop can drive it once per
- * checkpoint.  It transports the ion primaries of this range and then drains every
+ * checkpoint.  It transports the ion primaries of this range and drains every
  * secondary family (neutrons, …) they banked, so the batch reaches family
  * quiescence before returning.
  *
- * has_work discipline (unchanged from the single-pass driver):
+ * has_work discipline:
  *   • Clear the family's own has_work BEFORE the dispatch call (avoids an
  *     accidental self-reschedule if the kernel ever pushes to its own pool).
  *   • After the call, set has_work for peer families based on what changed.
  *   • scheduler_next() does NOT clear has_work on return.
  *
- * Scheduling policy for one batch:
- *   1. Ion pass        — processes primaries [hist_lo, hist_hi) from beam_rt and
- *                        reports how many finished via @p batch_completed_out.
- *   2. Neutron pass    — drains neutron_pool if non-empty after the ion pass.
- *   3. Ion feedback    — reschedule ions only if nuclear_neutron_ion_feedback is
- *                        set AND the ion pool received (n,x) secondaries.  Not yet
- *                        reachable: neutron transport does not push to the ion pool.
+ * Scheduling policy for one batch (issue #315).  scheduler_next() prefers ions,
+ * so the ions run until the neutron pool must be drained:
+ *   1. Ion dispatch  — at most one wavefront so osh_transport_ion_dispatch_size()
+ *                      sees the actual neutron count before each fill. When the
+ *                      next fill would exceed the budget, drain waiting neutrons
+ *                      first. Without the neutron family the whole range is one
+ *                      dispatch.
+ *   2. Neutron pass  — drains the neutron pool to empty when the ions wait for
+ *                      room, and once more after the last ion dispatch.
+ *   3. Ion feedback  — not reachable yet: neutron transport does not push (n,x)
+ *                      ion secondaries to the ion pool.
+ *
+ * The kernels only transport what they are given; this loop decides what runs
+ * next.  Every primary is seeded from its global history index and every
+ * neutron carries its own stream, so how the range is split changes only the
+ * floating-point summation order of the scores, not the physics.  A neutron
+ * drain is not a checkpoint: variance batches and dumps stay with the outer
+ * batch loop.  The neutron yield behind the budget is measured per range, so
+ * every range (a checkpoint batch, or a replica) schedules on its own.
+ *
+ * A clean stop is latched in the run control (run_ctl_poll_stop): the ion kernel
+ * latches it at its safe point, this loop then dispatches no more ions, and the
+ * neutrons those primaries banked still drain, so the partial result stays
+ * family-exact.  This loop also polls once after every neutron drain, so a stop
+ * that arrives while neutrons drain is seen before another wavefront starts.
  *
  * @param[in]  target               Deposit target threaded to every family's
  *                                  scoring; NULL routes to the shared master views
@@ -579,13 +616,34 @@ static enum osh_status run_families_over_range(struct osh_transport_context *tra
                                                size_t hist_hi,
                                                int neutron_enabled,
                                                size_t *batch_completed_out) {
-    struct osh_transport_scheduler scheduler; /* Per-range queue of enabled families with pending work. */
-    enum osh_transport_family family;         /* Family selected by scheduler_next(). */
-    enum osh_status rc;                       /* Status from scheduler setup or the dispatched family kernel. */
+    struct osh_transport_scheduler scheduler;   /* Per-range queue of enabled families with pending work. */
+    struct osh_transport_ion_progress progress; /* One progress report for the range, over all ion dispatches. */
+    struct osh_neutron_pool const *npool;       /* Pool the ion budget is computed for; NULL without neutrons. */
+    struct osh_run_control *ctl;                /* Borrowed clean-stop policy and latch, or NULL. */
+    enum osh_transport_family family;           /* Family selected by scheduler_next(). */
+    size_t ion_next;                            /* First history of the range not yet dispatched. */
+    size_t completed;                           /* Primaries of the range whose histories finished. */
+    size_t width;                               /* Ion wavefront width: primaries per ion-pool fill. */
+    double yield;                               /* Neutrons per primary: highest measured, else the prior. */
+    int yield_measured;                         /* Set once an ion dispatch has measured the yield. */
+    int stopped;                                /* A clean stop is latched: no more ion dispatches. */
+    enum osh_status rc;                         /* Status from scheduler setup or the dispatched family kernel. */
 
     if (batch_completed_out) {
         *batch_completed_out = 0u;
     }
+
+    npool = NULL;
+    if (neutron_enabled) {
+        npool = transport_ctx->neutron_pool;
+    }
+    ctl = transport_ctx->run_control;
+    width = osh_transport_ion_fill_width(transport_ctx);
+    ion_next = hist_lo;
+    completed = 0u;
+    yield = OSH_TRANSPORT_NEUTRON_YIELD_PRIOR;
+    yield_measured = 0;
+    stopped = run_ctl_stop_requested(ctl);
 
     osh_transport_scheduler_reset(&scheduler);
 
@@ -593,20 +651,40 @@ static enum osh_status run_families_over_range(struct osh_transport_context *tra
     if (rc != OSH_OK) {
         return rc;
     }
-    osh_transport_scheduler_set_has_work(&scheduler, OSH_TRANSPORT_FAMILY_ION, 1);
+    osh_transport_scheduler_set_has_work(&scheduler, OSH_TRANSPORT_FAMILY_ION, !stopped);
 
     if (neutron_enabled) {
         rc = osh_transport_scheduler_enable(&scheduler, OSH_TRANSPORT_FAMILY_NEUTRON);
         if (rc != OSH_OK) {
             return rc;
         }
-        /* has_work stays 0 until the ion pass produces neutrons. */
+        /* has_work stays 0 until an ion dispatch produces neutrons. */
     }
 
+    osh_transport_ion_progress_begin(&progress, transport_ctx, hist_lo, hist_hi);
+
     while (osh_transport_scheduler_next(&scheduler, &family)) {
+        size_t dispatched = 0u;     /* Primaries handed to this ion dispatch. */
+        size_t finished = 0u;       /* Primaries of this ion dispatch that finished. */
+        size_t created_before = 0u; /* Neutrons produced in the run before this ion dispatch. */
+
         /* Clear before dispatch so the family does not immediately re-schedule
-         * itself; it will only run again if a feedback path sets has_work=1. */
+         * itself; it will only run again if a later step sets has_work=1. */
         osh_transport_scheduler_set_has_work(&scheduler, family, 0);
+
+        if (family == OSH_TRANSPORT_FAMILY_ION) {
+            dispatched = hist_hi - ion_next;
+            if (npool) {
+                dispatched = osh_transport_ion_dispatch_size(width, dispatched, npool->capacity, npool->n, yield);
+                created_before = npool->n_created;
+            }
+            if (dispatched == 0u) {
+                /* Not even one wavefront's projected neutrons fit beside those
+                 * waiting: drain them first; the drain re-enables the ions. */
+                osh_transport_scheduler_set_has_work(&scheduler, OSH_TRANSPORT_FAMILY_NEUTRON, 1);
+                continue;
+            }
+        }
 
         rc = dispatch_transport_family(family,
                                        transport_ctx,
@@ -615,26 +693,59 @@ static enum osh_status run_families_over_range(struct osh_transport_context *tra
                                        material_rt,
                                        score_rt,
                                        target,
-                                       hist_lo,
-                                       hist_hi,
-                                       batch_completed_out);
+                                       ion_next,
+                                       ion_next + dispatched,
+                                       &progress,
+                                       &finished);
         if (rc != OSH_OK) {
             return rc;
         }
 
-        if (family == OSH_TRANSPORT_FAMILY_ION && neutron_enabled) {
-            /* Neutrons produced during the ion pass are now in the pool. */
-            osh_transport_scheduler_set_has_work(
-                &scheduler, OSH_TRANSPORT_FAMILY_NEUTRON, (transport_ctx->neutron_pool->n > 0u) ? 1 : 0);
+        if (family == OSH_TRANSPORT_FAMILY_ION) {
+            ion_next += finished;
+            completed += finished;
+            /* This dispatch's yield counts every neutron its histories produced,
+             * kept or dropped.  Keep the highest: the projection stays cautious. */
+            if (npool && finished > 0u) {
+                double const measured = (double) (npool->n_created - created_before) / (double) finished;
+                if (!yield_measured || measured > yield) {
+                    yield = measured;
+                    yield_measured = 1;
+                }
+            }
+            /* A short dispatch drained early on a clean stop; a full one may still
+             * have seen the stop after its last injection, hence the latch. */
+            if (finished < dispatched || run_ctl_stop_requested(ctl)) {
+                stopped = 1;
+            }
+            if (npool) {
+                osh_transport_scheduler_set_has_work(&scheduler, OSH_TRANSPORT_FAMILY_NEUTRON, npool->n > 0u);
+            }
+            osh_transport_scheduler_set_has_work(&scheduler, OSH_TRANSPORT_FAMILY_ION, !stopped && ion_next < hist_hi);
         }
 
-        if (family == OSH_TRANSPORT_FAMILY_NEUTRON && transport_ctx->params.nuclear_neutron_ion_feedback) {
-            /* TODO: replace 0 with (ion_pool->n > 0) once osh_transport_neutron.c
-             * is wired to push (n,p)/(n,α)/compound ion secondaries to the ion pool. */
-            osh_transport_scheduler_set_has_work(&scheduler, OSH_TRANSPORT_FAMILY_ION, 0);
+        if (family == OSH_TRANSPORT_FAMILY_NEUTRON) {
+            /* A stop requested while the neutrons drained (Ctrl-C, or the wall
+             * budget running out) must end the range here.  The ion kernel polls
+             * only after a pass, so it would first inject and finish another
+             * wavefront.  Elapsed time is measured from the run baseline, as in
+             * the kernel; ion_next counts the run's finished histories, because
+             * ranges run in order from 0. */
+            if (!stopped && ctl && run_ctl_poll_stop(ctl, osh_monotonic_seconds() - ctl->t_start, ion_next)) {
+                stopped = 1;
+            }
+            /* The pool is empty again: resume the ion range.  TODO: once
+             * osh_transport_neutron.c pushes (n,p)/(n,α)/compound ion secondaries
+             * to the ion pool, params.nuclear_neutron_ion_feedback should also give
+             * the ions work while ion_pool->n > 0. */
+            osh_transport_scheduler_set_has_work(&scheduler, OSH_TRANSPORT_FAMILY_ION, !stopped && ion_next < hist_hi);
         }
     }
 
+    osh_transport_ion_progress_end(&progress, transport_ctx, stopped);
+    if (batch_completed_out) {
+        *batch_completed_out = completed;
+    }
     return OSH_OK;
 }
 
@@ -660,6 +771,7 @@ static enum osh_status run_families_over_range(struct osh_transport_context *tra
  *                              shared master views).
  * @param[in]     hist_lo       Inclusive lower bound of the ion range.
  * @param[in]     hist_hi       Exclusive upper bound of the ion range.
+ * @param[in,out] ion_progress  Progress record of the enclosing range (ion family only).
  * @param[out]    ion_completed_out  Ion primaries finished (ion family only).
  *
  * @returns OSH_OK on success, OSH_ENOTSUP for a family without an
@@ -674,13 +786,22 @@ static enum osh_status dispatch_transport_family(enum osh_transport_family famil
                                                  struct osh_score_target const *target,
                                                  size_t hist_lo,
                                                  size_t hist_hi,
+                                                 struct osh_transport_ion_progress *ion_progress,
                                                  size_t *ion_completed_out) {
     struct osh_diag_sink const *diag; /* Borrowed diagnostics sink; NULL keeps unsupported-family errors silent. */
 
     switch (family) {
     case OSH_TRANSPORT_FAMILY_ION:
-        return osh_transport_ion_run_range(
-            transport_ctx, beam_rt, geom_rt, material_rt, score_rt, target, hist_lo, hist_hi, ion_completed_out);
+        return osh_transport_ion_run_range(transport_ctx,
+                                           beam_rt,
+                                           geom_rt,
+                                           material_rt,
+                                           score_rt,
+                                           target,
+                                           hist_lo,
+                                           hist_hi,
+                                           ion_progress,
+                                           ion_completed_out);
     case OSH_TRANSPORT_FAMILY_NEUTRON:
         return osh_transport_neutron_run(transport_ctx, beam_rt, geom_rt, material_rt, score_rt, target);
     case OSH_TRANSPORT_FAMILY_PHOTON:

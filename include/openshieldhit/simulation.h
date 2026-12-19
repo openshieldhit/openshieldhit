@@ -69,12 +69,15 @@ struct osh_simulation_profile {
     unsigned long long iterations;                /**< Wavefront loop iterations. */
     unsigned long long nuclear_events;            /**< Nuclear interactions sampled. */
     unsigned long long secondaries;               /**< Secondaries produced by nuclear events. */
-    unsigned long long neutrons_banked;           /**< Neutrons routed to the (untransported) neutron pool. */
+    unsigned long long neutrons_banked;           /**< Neutrons created by ion and neutron reactions, including
+                                                       those counted in neutrons_dropped. */
     unsigned long long fragments_banked;          /**< Residual fragments banked for future breakup. */
     unsigned long long ion_secondaries_dropped;   /**< Ion secondaries lost to pool overflow; 0 in the default
                                                        configuration, which reserves secondary headroom (issue #213). */
     unsigned long long unknown_particles_dropped; /**< Particles killed because their species has no transport table;
                                                        their kinetic energy is not scored. */
+    unsigned long long neutrons_dropped;          /**< Neutrons lost to neutron-pool overflow and never transported;
+                                                       0 while the scheduler's neutron budget holds (issue #315). */
 };
 
 /**

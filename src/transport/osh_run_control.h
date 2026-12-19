@@ -74,6 +74,9 @@ struct osh_run_control {
     double t_start;             /**< Monotonic timestamp of run start [s]. */
     double last_dump_s;         /**< Elapsed seconds at the last dump. */
     size_t last_dump_primaries; /**< Completed-primary count at the last dump. */
+    int stop_requested;         /**< Latched by @ref run_ctl_poll_stop once a stop is seen; cleared by
+                                     osh_run_control_start().  Lets every loop level see a stop that
+                                     the inner ion loop observed (issue #315). */
 };
 
 /**
@@ -89,7 +92,8 @@ void osh_run_control_init(struct osh_run_control *ctl);
  * @details
  * The wall-time budget is measured from this baseline, so the driver should
  * call it once, immediately before transport begins, with a timestamp from
- * @c osh_monotonic_seconds().  Resets the dump bookkeeping to the same instant.
+ * @c osh_monotonic_seconds().  Resets the dump bookkeeping to the same instant
+ * and clears a stop latched by a previous run.
  *
  * @param[in,out] ctl    Block to arm; no-op when NULL.
  * @param[in]     t_now  Monotonic start timestamp [s].
@@ -114,6 +118,42 @@ void osh_run_control_start(struct osh_run_control *ctl, double t_now);
  * @returns 1 to stop cleanly, 0 to keep going.
  */
 int run_ctl_should_stop(const struct osh_run_control *ctl, double elapsed, size_t completed);
+
+/**
+ * @brief Poll for a clean stop and latch the answer for the rest of the run.
+ *
+ * @details
+ * Same rule as @ref run_ctl_should_stop, but once it has answered 1 the stop is
+ * recorded in @c stop_requested and every later call answers 1 without asking
+ * again, until osh_run_control_start() re-arms the block.
+ *
+ * The latch is what lets a stop survive the loop it was observed in.  The ion
+ * loop polls after each wavefront pass (and the family scheduler after each
+ * neutron drain), but the family scheduler may split a
+ * range into several ion dispatches (issue #315), and a dispatch that already
+ * injected all its primaries completes them even after a stop: its completed
+ * count is then not short, so it cannot carry the stop.  Latching also keeps a
+ * @c should_stop callback that reports a stop only once from being forgotten.
+ *
+ * @param[in,out] ctl        Run-control block, or NULL (never stops).
+ * @param[in]     elapsed    Seconds since @ref osh_run_control_start.
+ * @param[in]     completed  Primaries completed so far (currently unused).
+ *
+ * @returns 1 to stop cleanly, 0 to keep going.
+ */
+int run_ctl_poll_stop(struct osh_run_control *ctl, double elapsed, size_t completed);
+
+/**
+ * @brief Has a stop been latched by @ref run_ctl_poll_stop during this run?
+ *
+ * @details
+ * Reads the latch only; never calls @c should_stop or looks at the clock, so it
+ * is the check for a loop deciding whether to launch more work.
+ *
+ * @param[in] ctl  Run-control block, or NULL.
+ * @returns 1 when a stop is latched, 0 otherwise (always 0 for NULL).
+ */
+int run_ctl_stop_requested(struct osh_run_control const *ctl);
 
 /**
  * @brief Decide whether a partial-result dump is due, and record that it fired.

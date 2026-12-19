@@ -290,7 +290,7 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
                                           struct osh_score_target const *target) {
     struct osh_neutron_pool *pool;             /* borrowed from transport_ctx */
     struct osh_nuclear_handler const *handler; /* element composition + FBU */
-    struct osh_neutron_xsec xsec;              /* cross-section model (stack-alloc) */
+    struct osh_neutron_xsec *xsec;             /* run-lifetime cross-section model (in transport_ctx) */
     struct osh_zone_ref *zone_refs;            /* per-wavefront geometry scratch */
     double *dist_batch;                        /* per-wavefront boundary distance */
     size_t n_wavefront;                        /* snapshot of pool->n at pass start */
@@ -325,12 +325,14 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
         return OSH_EINVAL;
     }
 
-    rc = osh_neutron_xsec_compile(transport_ctx->diag, &xsec);
-    if (rc != OSH_OK) {
-        return rc;
+    /* Compiled once per run by osh_transport_run(), not per pass: the scheduler
+     * drains the pool many times per run (issue #315), and the model's
+     * warn-once set must last the whole run. */
+    xsec = &transport_ctx->neutron_xsec;
+    e_cutoff_mev = (double) OSH_NEUTRON_CUTOFF_DEFAULT_MEV;
+    if (transport_ctx->params.ncut > 0.0f) {
+        e_cutoff_mev = (double) transport_ctx->params.ncut;
     }
-    e_cutoff_mev = (transport_ctx->params.ncut > 0.0f) ? (double) transport_ctx->params.ncut
-                                                       : (double) OSH_NEUTRON_CUTOFF_DEFAULT_MEV;
     n_cutoff = 0u;
     n_escape = 0u;
     n_steps = 0u;
@@ -342,14 +344,13 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
     zone_refs = transport_ctx->zone_refs;
     dist_batch = transport_ctx->dist_batch;
     if (!zone_refs || !dist_batch) {
-        osh_neutron_xsec_free(&xsec);
         return OSH_EINVAL;
     }
 
-    OSH_DIAG_INFOF(transport_ctx->diag,
-                   "Neutron transport: starting with %zu neutrons, energy cutoff %g MeV",
-                   pool->n,
-                   e_cutoff_mev);
+    /* DEBUG, not INFO: one pass per drain, many per run.  The run total is
+     * reported once, from the pool's counters, by the driver. */
+    OSH_DIAG_DEBUGF(
+        transport_ctx->diag, "Neutron transport: draining %zu neutrons, energy cutoff %g MeV", pool->n, e_cutoff_mev);
 
     /* ---- Wavefront loop -------------------------------------------------- */
     while (pool->n > 0u) {
@@ -387,7 +388,6 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
                 if (rho > 0.0) {
                     rc = score_neutron_point_deposit(score_rt, target, pool, k, &zone_refs[k], rho, pool->e[k]);
                     if (rc != OSH_OK) {
-                        osh_neutron_xsec_free(&xsec);
                         return rc;
                     }
                 }
@@ -400,7 +400,6 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
             if (rho <= 0.0) {
                 rc = score_neutron_step(score_rt, target, pool, k, &zone_refs[k], rho, dist_batch[k]);
                 if (rc != OSH_OK) {
-                    osh_neutron_xsec_free(&xsec);
                     return rc;
                 }
                 n_steps++;
@@ -409,13 +408,12 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
             }
 
             e_mev = pool->e[k];
-            sigma_tot = neutron_sigma_tot_cm(&xsec, handler, mat_idx, rho, e_mev);
+            sigma_tot = neutron_sigma_tot_cm(xsec, handler, mat_idx, rho, e_mev);
 
             /* -- transparent material (no xsec for any element) ------------ */
             if (sigma_tot <= 0.0) {
                 rc = score_neutron_step(score_rt, target, pool, k, &zone_refs[k], rho, dist_batch[k]);
                 if (rc != OSH_OK) {
-                    osh_neutron_xsec_free(&xsec);
                     return rc;
                 }
                 n_steps++;
@@ -436,7 +434,6 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
                 /* no interaction this step: neutron crosses zone boundary */
                 rc = score_neutron_step(score_rt, target, pool, k, &zone_refs[k], rho, dist_batch[k]);
                 if (rc != OSH_OK) {
-                    osh_neutron_xsec_free(&xsec);
                     return rc;
                 }
                 n_steps++;
@@ -447,7 +444,6 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
             /* -- advance to interaction point ------------------------------- */
             rc = score_neutron_step(score_rt, target, pool, k, &zone_refs[k], rho, l);
             if (rc != OSH_OK) {
-                osh_neutron_xsec_free(&xsec);
                 return rc;
             }
             n_steps++;
@@ -461,22 +457,22 @@ enum osh_status osh_transport_neutron_run(struct osh_transport_context *transpor
             dir[2] = pool->uz[k];
 
             /* -- sample and apply reaction ---------------------------------- */
-            osh_neutron_reaction_sample(&xsec, handler, mat_idx, rho, e_mev, dir, &pool->rng[k], &ev);
+            osh_neutron_reaction_sample(xsec, handler, mat_idx, rho, e_mev, dir, &pool->rng[k], &ev);
             apply_event(pool, k, &ev);
         }
 
         osh_neutron_pool_compact(pool);
     }
 
-    OSH_DIAG_INFOF(transport_ctx->diag,
-                   "Neutron transport: %zu created, %zu dropped, %zu steps, %zu interactions, %zu cutoff, %zu escaped",
-                   pool->n_created,
-                   pool->n_dropped,
-                   n_steps,
-                   n_interactions,
-                   n_cutoff,
-                   n_escape);
-
-    osh_neutron_xsec_free(&xsec);
+    pool->n_steps += n_steps;
+    pool->n_interactions += n_interactions;
+    pool->n_cutoff += n_cutoff;
+    pool->n_escaped += n_escape;
+    OSH_DIAG_DEBUGF(transport_ctx->diag,
+                    "Neutron transport: drained; %zu steps, %zu interactions, %zu cutoff, %zu escaped",
+                    n_steps,
+                    n_interactions,
+                    n_cutoff,
+                    n_escape);
     return OSH_OK;
 }

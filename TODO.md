@@ -117,7 +117,7 @@ in the sections below.
 
 Fast-neutron transport is implemented as a condensed model.  Neutrons produced
 by abrasion and Fermi break-up are banked in the neutron pool and drained by
-`osh_transport_neutron_run()` after each ion pass.
+`osh_transport_neutron_run()` between ion dispatches.
 
 ### What is implemented
 
@@ -127,8 +127,8 @@ by abrasion and Fermi break-up are banked in the neutron pool and drained by
   Condensing automated by `tools/condense_neutron_xsec.py`.
 - **Tier-2 fallback**: Tripathi `σ_R` + geometric `σ_el` for any (Z,A) not in Tier-1.
 - **Neutron pool**: full SoA (pos, dir, energy, weight, prim_idx, gen, RNG stream).
-  Capacity = nstat; drained in wavefront batches sized to the geometry-scratch buffer.
-  Overflows silently above ~1 neutron per primary ([#315]).
+  Capacity = 4 × wavefront width, at least 1024, so `--pool-capacity` scales it;
+  drained in wavefront batches sized to the geometry-scratch buffer.
 - **Transport loop**: GEMCA boundary distances, free-path sampling, reaction dispatch.
 - **Reaction channels**: elastic (isotropic CM; n-p recoil proton returned),
   `(n,γ)` capture, `(n,p)`/`(n,α)` two-body, compound nucleus → Fermi break-up
@@ -136,17 +136,20 @@ by abrasion and Fermi break-up are banked in the neutron pool and drained by
 - **Natural element isotope expansion**: A=0 material entries expanded to all
   naturally occurring isotopes with abundance-weighted number densities at
   nuclear-handler compile time.
-- **Family scheduler integration**: ion pass fills the neutron pool; scheduler
-  drains it; pool is sized to accumulate across all ion wavefront batches.
+- **Family scheduler integration**: ion dispatches fill the neutron pool; the
+  scheduler sizes each dispatch from a projected neutron budget and drains the
+  pool whenever the next one would not fit ([#315]).
 
 ### Open items
 
 - [ ] Charged secondaries from neutron reactions (n,p)/(n,α) fed back into the
       ion transport family (currently deposited locally)
 - [ ] Local neutron energy deposits scored (point-deposit scoring path)
-- [ ] Neutron pool overflow: neutrons are dropped silently above ~1 neutron
-      per primary, and `--pool-capacity` has no effect ([#315]); fix before
-      validating neutron spectra against FLUKA
+- [x] Neutron pool overflow ([#315]): the pool had nstat slots and dropped
+      neutrons silently above ~1 neutron per primary.  Ion dispatches are now
+      sized from a projected neutron budget (`osh_transport_ion_dispatch_size()`),
+      and a drop that still happens is a WARN plus the `neutrons_dropped`
+      profile counter
 - [ ] Thermal neutrons, stage 1: free-gas target motion ([#350]); [#178] was
       the 0 K model
 - [ ] Validation: compare neutron fluence to FLUKA or TOPAS reference for

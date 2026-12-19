@@ -91,6 +91,19 @@ enum osh_status osh_neutron_pool_init(struct osh_neutron_pool *pool, size_t capa
     return OSH_OK;
 }
 
+size_t osh_neutron_pool_capacity_for_width(size_t wavefront_width) {
+    size_t capacity; /* Slots for this width, raised to the floor below. */
+
+    if (wavefront_width > ((size_t) -1) / OSH_NEUTRON_POOL_SLOTS_PER_PRIMARY) {
+        return (size_t) -1; /* saturate rather than overflow */
+    }
+    capacity = OSH_NEUTRON_POOL_SLOTS_PER_PRIMARY * wavefront_width;
+    if (capacity < OSH_NEUTRON_POOL_MIN_CAPACITY) {
+        capacity = OSH_NEUTRON_POOL_MIN_CAPACITY;
+    }
+    return capacity;
+}
+
 void osh_neutron_pool_free(struct osh_neutron_pool *pool) {
     if (!pool) {
         return;
@@ -106,6 +119,10 @@ void osh_neutron_pool_reset(struct osh_neutron_pool *pool) {
     pool->n = 0u;
     pool->n_created = 0u;
     pool->n_dropped = 0u;
+    pool->n_steps = 0u;
+    pool->n_interactions = 0u;
+    pool->n_cutoff = 0u;
+    pool->n_escaped = 0u;
 }
 
 void osh_neutron_pool_compact(struct osh_neutron_pool *pool) {

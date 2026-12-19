@@ -1263,6 +1263,311 @@ static void test_checkpoint_profiling_accumulates_across_batches(void) {
 
 /* ---- Entry point --------------------------------------------------------- */
 
+/* ---- Neutron budget (issue #315) ----------------------------------------- */
+
+/* Stop callback that asks to stop exactly once: the first poll says stop, every
+ * later poll says go on.  @p user is an int counting the polls. */
+static int stop_once(void *user) {
+    int *polls = (int *) user;
+
+    *polls += 1;
+    return *polls == 1;
+}
+
+/*
+ * Run a neutron-rich fixture (tests/fixtures/neutron_rich/<name>/: 800 MeV
+ * protons into a thick lead or boron cylinder, R = 15 cm, L = 60 cm, the
+ * reproduction cases of issue #315) and read back the total deposited energy
+ * and the total neutron fluence over the target.  Energy alone cannot see the
+ * neutron family: neutrons deposit almost nothing today (recoil energy is not
+ * scored yet, and neutron-produced ions are not fed back to the ion pass), so a
+ * lost neutron shows up only in the neutron fluence.  @p pool_capacity 0 keeps
+ * the default wavefront width; a non-NULL @p should_stop is installed as the
+ * clean-stop callback with @p stop_user.  A non-NULL @p live_sim receives the
+ * simulation for the duration of the run, so that callback can read its live
+ * profile.  The run is always profiled, so the drop counters can be read back
+ * from @p profile_out.
+ */
+static void run_neutron_rich_case(char const *name,
+                                  unsigned long long nstat,
+                                  unsigned long long pool_capacity,
+                                  int rndoffset,
+                                  int (*should_stop)(void *),
+                                  void *stop_user,
+                                  struct osh_simulation **live_sim,
+                                  unsigned long long *completed_out,
+                                  double *energy_sum_out,
+                                  double *fluence_sum_out,
+                                  struct osh_simulation_profile *profile_out) {
+    char geo_path[512];
+    char beam_path[512];
+    char mat_path[512];
+    char scoring_path[512];
+    char scoring_text[1024];
+    char energy_path[256];
+    char fluence_path[256];
+    struct osh_geometry_workspace *geo = NULL;
+    struct osh_beam_workspace *beam = NULL;
+    struct osh_material_workspace *mat = NULL;
+    struct osh_scoring_workspace *scoring = NULL;
+    struct osh_simulation *sim = NULL;
+    struct osh_results const *results = NULL;
+
+    snprintf(geo_path, sizeof(geo_path), "%s/neutron_rich/%s/geo.dat", OSH_TEST_FIXTURES_DIR, name);
+    snprintf(beam_path, sizeof(beam_path), "%s/neutron_rich/%s/beam.dat", OSH_TEST_FIXTURES_DIR, name);
+    snprintf(mat_path, sizeof(mat_path), "%s/neutron_rich/%s/mat.dat", OSH_TEST_FIXTURES_DIR, name);
+
+    /* Two single-quantity TEXT outputs over the whole target, each to a unique
+     * file, so the last column of each is that quantity per bin. */
+    snprintf(energy_path, sizeof(energy_path), "osh_nrich_e_%d.dat", tmp_counter++);
+    snprintf(fluence_path, sizeof(fluence_path), "osh_nrich_nf_%d.dat", tmp_counter++);
+    snprintf(scoring_text,
+             sizeof(scoring_text),
+             "Filter\n"
+             "  Name Neutrons\n"
+             "  ID = 2112\n"
+             "Geometry Mesh\n"
+             "  Name T\n"
+             "  X -15.0 15.0 1\n"
+             "  Y -15.0 15.0 1\n"
+             "  Z 0.0 60.0 6\n"
+             "Output\n"
+             "  Filename %s\n"
+             "  Fileformat TEXT\n"
+             "  Geo T\n"
+             "  Quantity Energy\n"
+             "Output\n"
+             "  Filename %s\n"
+             "  Fileformat TEXT\n"
+             "  Geo T\n"
+             "  Quantity Fluence Neutrons\n",
+             energy_path,
+             fluence_path);
+    write_temp_file(scoring_path, sizeof(scoring_path), scoring_text);
+
+    ASSERT_TRUE(osh_geometry_setup_from_path(geo_path, NULL, &geo) == OSH_OK);
+    ASSERT_TRUE(osh_beam_setup_from_path(beam_path, NULL, &beam) == OSH_OK);
+    ASSERT_TRUE(osh_material_setup_from_path(mat_path, NULL, &mat) == OSH_OK);
+    ASSERT_TRUE(osh_scoring_setup_from_path(scoring_path, NULL, &scoring) == OSH_OK);
+
+    beam->nstat = (size_t) nstat; /* set before create so pools size to it */
+    beam->rndoffset = rndoffset;
+
+    ASSERT_TRUE(osh_simulation_create(beam, geo, mat, scoring, NULL, &sim) == OSH_OK);
+    if (pool_capacity != 0ull) {
+        ASSERT_TRUE(osh_simulation_set_pool_capacity(sim, (size_t) pool_capacity) == OSH_OK);
+    }
+    if (should_stop) {
+        ASSERT_TRUE(osh_simulation_set_run_control(sim, 0.0, should_stop, stop_user) == OSH_OK);
+    }
+    ASSERT_TRUE(osh_simulation_set_profiling(sim, 1) == OSH_OK);
+    if (live_sim) {
+        *live_sim = sim;
+    }
+    ASSERT_TRUE(osh_simulation_run(sim) == OSH_OK);
+    if (live_sim) {
+        *live_sim = NULL;
+    }
+
+    ASSERT_TRUE(osh_simulation_get_results(sim, &results) == OSH_OK);
+    *completed_out = osh_results_completed_nstat(results);
+    ASSERT_TRUE(osh_simulation_get_profile(sim, profile_out) == OSH_OK);
+
+    ASSERT_TRUE(osh_simulation_save(sim) == OSH_OK);
+    *energy_sum_out = sum_last_column(energy_path);
+    *fluence_sum_out = sum_last_column(fluence_path);
+
+    ASSERT_TRUE(osh_simulation_free(sim) == OSH_OK);
+    osh_geometry_workspace_free(geo);
+    osh_beam_workspace_free(beam);
+    osh_material_workspace_free(mat);
+    osh_scoring_workspace_free(scoring);
+    remove(energy_path);
+    remove(fluence_path);
+    remove(scoring_path);
+}
+
+/*
+ * Issue #315: the scheduler drains the neutron pool whenever the next ion
+ * dispatch's projected neutrons would not fit, so how often it drains depends
+ * on the wavefront width, but the scored result must not.  800 MeV protons on
+ * thick lead bank ~1.6 neutrons per primary, so 1000 primaries bank ~1600:
+ * three times the half of a 1024-slot pool the budget fills, so the narrow
+ * widths drain the pool several times within the run. The default width
+ * (1000) gives a 4000-slot pool.
+ *
+ * Every primary's stream is keyed by its global history index and every
+ * neutron's by its lineage, so the split changes only the floating-point
+ * summation order: total energy and neutron fluence agree to 1e-9 relative at
+ * a fixed seed offset, checked for three offsets.  No neutron and no ion
+ * secondary is dropped in any of the runs.
+ *
+ * At offset 3 the first 16 primaries bank only 12 neutrons. Extrapolating
+ * that yield over multiple fills used to lose 20 neutrons at width 64.
+ * Width 16 at this offset also loses an ion secondary (#213), so use 32
+ * for the narrower comparison to isolate the neutron budget.
+ */
+static void test_neutron_budget_result_invariant_across_widths(void) {
+    unsigned long long const nstat = 1000ull;
+
+    struct {
+        int offset;
+        unsigned long long widths[3];
+    } const cases[] = {
+        {3, {0ull, 64ull, 32ull}},
+        {0, {0ull, 64ull, 16ull}},
+        {5, {0ull, 64ull, 16ull}},
+    };
+
+    size_t io;
+    size_t iw;
+
+    for (io = 0u; io < sizeof(cases) / sizeof(cases[0]); ++io) {
+        double energy_ref = 0.0;
+        double fluence_ref = 0.0;
+
+        for (iw = 0u; iw < 3u; ++iw) {
+            unsigned long long completed = 0ull;
+            double energy = 0.0;
+            double fluence = 0.0;
+            struct osh_simulation_profile prof;
+
+            run_neutron_rich_case("lead",
+                                  nstat,
+                                  cases[io].widths[iw],
+                                  cases[io].offset,
+                                  NULL,
+                                  NULL,
+                                  NULL,
+                                  &completed,
+                                  &energy,
+                                  &fluence,
+                                  &prof);
+            ASSERT_TRUE(completed == nstat);
+            ASSERT_TRUE(prof.neutrons_banked > nstat);
+            ASSERT_TRUE(prof.neutrons_dropped == 0ull);
+            ASSERT_TRUE(prof.ion_secondaries_dropped == 0ull);
+            ASSERT_TRUE(energy > 0.0);
+            ASSERT_TRUE(fluence > 0.0);
+            if (iw == 0u) {
+                energy_ref = energy;
+                fluence_ref = fluence;
+            } else {
+                ASSERT_TRUE(fabs(energy - energy_ref) <= 1e-9 * energy_ref);
+                ASSERT_TRUE(fabs(fluence - fluence_ref) <= 1e-9 * fluence_ref);
+            }
+        }
+    }
+}
+
+/*
+ * Issue #315, the higher-yield case: 800 MeV protons on thick boron bank ~3
+ * neutrons per primary.  At width 16 the 300 primaries bank ~900 neutrons, so
+ * the budget drains the 1024-slot pool within the run, and none is dropped.
+ * Only the neutron pool is checked: this case also overflows the ion pool
+ * (light fragments; issue #213's path), which makes its scores depend on the
+ * width, so it cannot serve as an invariance check.
+ */
+static void test_neutron_budget_drops_nothing_high_yield(void) {
+    unsigned long long const nstat = 300ull;
+    unsigned long long completed = 0ull;
+    double energy = 0.0;
+    double fluence = 0.0;
+    struct osh_simulation_profile prof;
+
+    run_neutron_rich_case("boron", nstat, 16ull, 0, NULL, NULL, NULL, &completed, &energy, &fluence, &prof);
+    ASSERT_TRUE(completed == nstat);
+    ASSERT_TRUE(prof.neutrons_banked > 2ull * nstat);
+    ASSERT_TRUE(prof.neutrons_dropped == 0ull);
+    ASSERT_TRUE(fluence > 0.0);
+}
+
+/*
+ * Issue #315: a stop request seen once must end the run, even though the
+ * scheduler now splits a range into several ion dispatches.  The callback says
+ * stop only at its first poll, inside the first ion dispatch.  The ion kernel
+ * latches it (run_ctl_poll_stop), so that dispatch injects no further
+ * primaries and the scheduler starts no further dispatch.  Without the latch the
+ * next dispatch would poll again, hear "go on", and run all requested
+ * primaries.  The neutrons the finished primaries banked still drain, so the
+ * partial result keeps them all.
+ */
+static void test_neutron_budget_stop_once_ends_run(void) {
+    unsigned long long const nstat = 1000ull;
+    unsigned long long completed = 0ull;
+    double energy = 0.0;
+    double fluence = 0.0;
+    int polls = 0;
+    struct osh_simulation_profile prof;
+
+    run_neutron_rich_case("lead", nstat, 64ull, 0, stop_once, &polls, NULL, &completed, &energy, &fluence, &prof);
+    ASSERT_TRUE(polls >= 1);
+    ASSERT_TRUE(completed > 0ull);
+    ASSERT_TRUE(completed <= 64ull); /* at most the first wavefront */
+    ASSERT_TRUE(prof.neutrons_dropped == 0ull);
+    ASSERT_TRUE(energy > 0.0);
+}
+
+/* State of stop_after_drain(). */
+struct stop_after_drain_state {
+    struct osh_simulation *sim;         /* Live simulation, set by run_neutron_rich_case(). */
+    unsigned long long last_iterations; /* Ion wavefront passes at the previous poll. */
+    unsigned long long banked_at_stop;  /* Neutrons banked when the stop was requested. */
+    int fired;                          /* Set once the stop was requested. */
+};
+
+/*
+ * Stop callback that asks to stop at the first poll made between two ion
+ * passes.  The ion kernel polls after every wavefront pass, and every pass adds
+ * one to the profile's iteration count, so an unchanged count means the poll
+ * came from the family scheduler after a neutron drain.
+ */
+static int stop_after_drain(void *user) {
+    struct stop_after_drain_state *st = (struct stop_after_drain_state *) user;
+    struct osh_simulation_profile prof;
+
+    if (st->fired) {
+        return 1;
+    }
+    if (!st->sim || osh_simulation_get_profile(st->sim, &prof) != OSH_OK) {
+        return 0;
+    }
+    if (prof.iterations == st->last_iterations) {
+        st->fired = 1;
+        st->banked_at_stop = prof.neutrons_banked;
+        return 1;
+    }
+    st->last_iterations = prof.iterations;
+    return 0;
+}
+
+/*
+ * Issue #315: a stop requested while neutrons drain (Ctrl-C, or --max-time
+ * expiring) must end the run before another ion wavefront starts.  The ion
+ * kernel polls only after a pass, so the family scheduler polls once after
+ * every drain.  The callback above asks to stop exactly at that poll; from
+ * then on no ion pass may run, so no neutron is banked after the stop.
+ * Without the post-drain poll the callback is never asked between passes and
+ * the run completes every requested primary.
+ */
+static void test_neutron_budget_stop_during_drain_starts_no_wavefront(void) {
+    unsigned long long const nstat = 1000ull;
+    unsigned long long completed = 0ull;
+    double energy = 0.0;
+    double fluence = 0.0;
+    struct stop_after_drain_state st;
+    struct osh_simulation_profile prof;
+
+    memset(&st, 0, sizeof(st));
+    run_neutron_rich_case(
+        "lead", nstat, 64ull, 0, stop_after_drain, &st, &st.sim, &completed, &energy, &fluence, &prof);
+    ASSERT_TRUE(st.fired == 1);
+    ASSERT_TRUE(completed > 0ull);
+    ASSERT_TRUE(completed < nstat);
+    ASSERT_TRUE(prof.neutrons_banked == st.banked_at_stop);
+    ASSERT_TRUE(prof.neutrons_dropped == 0ull);
+}
+
 int main(void) {
     test_create_rejects_null_args();
     test_create_rejects_unprepared_geometry();
@@ -1282,5 +1587,9 @@ int main(void) {
     test_checkpoint_profiling_accumulates_across_batches();
     test_dump_control_is_non_destructive();
     test_dump_write_failure_is_fail_soft();
+    test_neutron_budget_result_invariant_across_widths();
+    test_neutron_budget_drops_nothing_high_yield();
+    test_neutron_budget_stop_once_ends_run();
+    test_neutron_budget_stop_during_drain_starts_no_wavefront();
     return 0;
 }

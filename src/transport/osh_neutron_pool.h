@@ -49,9 +49,50 @@ struct osh_neutron_pool {
     /* Bookkeeping */
     size_t n;         /**< live entries in [0, n)              */
     size_t capacity;  /**< allocated slots                     */
-    size_t n_created; /**< cumulative neutrons accepted (diag) */
+    size_t n_created; /**< neutrons produced, kept or dropped (diag) */
     size_t n_dropped; /**< neutrons lost to overflow   (diag) */
+
+    /* Run totals of the neutron passes (diag), summed over every drain so one
+     * summary per run replaces a log line per drain (issue #315). */
+    size_t n_steps;        /**< transport steps taken             */
+    size_t n_interactions; /**< nuclear interactions sampled      */
+    size_t n_cutoff;       /**< neutrons ended below the cutoff   */
+    size_t n_escaped;      /**< neutrons that left the geometry   */
 };
+
+/**
+ * @brief Neutron-pool slots allocated per primary of the ion wavefront width.
+ *
+ * @details The family scheduler sizes each ion dispatch so that its projected
+ * neutron production fits half the pool (osh_transport_ion_dispatch_size()), so
+ * this ratio only sets how many primaries fit between neutron drains: 4 slots
+ * per primary lets one full wavefront through at up to 2 neutrons per primary,
+ * above the 1.6 that 800 MeV protons on thick lead give (issue #315).
+ */
+#define OSH_NEUTRON_POOL_SLOTS_PER_PRIMARY 4u
+
+/**
+ * @brief Smallest neutron-pool capacity, whatever the wavefront width [slots].
+ *
+ * @details A small width (a tiny --pool-capacity, or a run of few primaries)
+ * would otherwise give a pool of a few dozen slots, where the neutron count of
+ * a single dispatch fluctuates by a large fraction of the pool.  About 100 kB.
+ */
+#define OSH_NEUTRON_POOL_MIN_CAPACITY 1024u
+
+/**
+ * @brief Neutron-pool capacity for a given ion wavefront width.
+ *
+ * @details
+ * max(OSH_NEUTRON_POOL_SLOTS_PER_PRIMARY × @p wavefront_width,
+ * OSH_NEUTRON_POOL_MIN_CAPACITY), saturating instead of overflowing.  The pool
+ * scales with the width (the --pool-capacity knob), not with the run's nstat:
+ * the scheduler drains it whenever the next ion dispatch would not fit.
+ *
+ * @param[in] wavefront_width  Primaries per ion-pool fill.
+ * @returns Capacity in neutron slots, never 0.
+ */
+size_t osh_neutron_pool_capacity_for_width(size_t wavefront_width);
 
 /**
  * @brief Initialise an embedded neutron pool with the given capacity.
@@ -70,9 +111,9 @@ enum osh_status osh_neutron_pool_init(struct osh_neutron_pool *pool, size_t capa
 void osh_neutron_pool_free(struct osh_neutron_pool *pool);
 
 /**
- * @brief Reset the pool between beam primaries.
+ * @brief Reset the pool before a transport run.
  *
- * Zeroes n, n_created, and n_dropped; does not free memory.
+ * Zeroes n and every diagnostic counter; does not free memory.
  */
 void osh_neutron_pool_reset(struct osh_neutron_pool *pool);
 

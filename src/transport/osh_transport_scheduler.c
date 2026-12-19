@@ -55,6 +55,44 @@ void osh_transport_scheduler_set_has_work(struct osh_transport_scheduler *schedu
     scheduler->has_work[(size_t) family] = has_work ? 1 : 0;
 }
 
+size_t osh_transport_ion_dispatch_size(
+    size_t width, size_t remaining, size_t neutron_capacity, size_t neutron_count, double yield) {
+    double slots; /* Neutron slots this dispatch may fill, by projection. */
+    double fit;   /* Primaries whose projected neutrons fit in those slots. */
+
+    if (remaining == 0u) {
+        return 0u;
+    }
+    if (width == 0u) {
+        width = 1u;
+    }
+    /* Check actual occupancy after every fill. A quiet first wavefront can
+     * otherwise make an entire range appear to fit in the neutron pool. */
+    if (width > remaining) {
+        width = remaining;
+    }
+    if (yield < OSH_TRANSPORT_NEUTRON_YIELD_FLOOR) {
+        yield = OSH_TRANSPORT_NEUTRON_YIELD_FLOOR;
+    }
+
+    slots = OSH_TRANSPORT_NEUTRON_FILL_TARGET * (double) neutron_capacity - (double) neutron_count;
+    if (slots < 0.0) {
+        slots = 0.0;
+    }
+    fit = slots / yield;
+    if (fit >= (double) width) {
+        return width;
+    }
+    if (neutron_count > 0u) {
+        return 0u;
+    }
+    /* An empty pool can take a partial fill. Always make progress. */
+    if (fit < 1.0) {
+        return 1u;
+    }
+    return (size_t) fit; /* fit < width, so the conversion cannot overflow */
+}
+
 /**
  * @brief Select the next enabled family that has pending work.
  *

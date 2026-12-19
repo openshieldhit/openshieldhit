@@ -147,10 +147,12 @@ static size_t simulation_ion_pool_capacity(struct osh_transport_params const *p)
     return width + headroom;
 }
 
-/* Neutron accumulation buffer size: must span the full ion run (all nstat batches),
- * so use nstat directly rather than the wavefront batch size. */
+/* Neutron pool capacity: sized from the wavefront width, not from nstat.  The
+ * family scheduler drains the pool whenever the next ion dispatch's projected
+ * neutrons would not fit (issue #315), so the pool holds what a few wavefronts
+ * bank rather than a whole run's neutrons, and --pool-capacity scales it. */
 static size_t simulation_neutron_pool_capacity(struct osh_transport_params const *p) {
-    return (p->nstat > 0u) ? p->nstat : (size_t) OSH_TRANSPORT_POOL_CAPACITY;
+    return osh_neutron_pool_capacity_for_width(simulation_ion_wavefront_width(p));
 }
 
 /* Allocate (or re-allocate) both pools and the shared geometry scratch.
@@ -606,6 +608,7 @@ enum osh_status osh_simulation_get_profile(struct osh_simulation const *sim, str
     out->fragments_banked = (unsigned long long) sim->fragment_pool.n_created;
     out->ion_secondaries_dropped = (unsigned long long) sim->ion_pool.n_dropped;
     out->unknown_particles_dropped = (unsigned long long) sim->ion_pool.n_unknown_dropped;
+    out->neutrons_dropped = (unsigned long long) sim->neutron_pool.n_dropped;
     return OSH_OK;
 }
 
@@ -734,9 +737,24 @@ enum osh_status osh_simulation_run(struct osh_simulation *sim) {
 
     if (sim->neutron_pool.n_created > 0u) {
         OSH_DIAG_INFOF(sim->diag,
-                       "simulation: %zu neutron(s) created, %zu dropped (pool overflow)",
+                       "simulation: %zu neutron(s) created; %zu steps, %zu interactions, %zu below cutoff, %zu escaped",
                        sim->neutron_pool.n_created,
-                       sim->neutron_pool.n_dropped);
+                       sim->neutron_pool.n_steps,
+                       sim->neutron_pool.n_interactions,
+                       sim->neutron_pool.n_cutoff,
+                       sim->neutron_pool.n_escaped);
+    }
+    if (sim->neutron_pool.n_dropped > 0u) {
+        /* A dropped neutron is never transported, so neither it nor anything it
+         * would have produced is scored.  The scheduler sizes ion dispatches to
+         * keep the pool about half full (issue #315), so a drop means one
+         * dispatch overshot its projection.  Warn (not info), as for the ion
+         * pool, and point at the fix. */
+        OSH_DIAG_WARNF(sim->diag,
+                       "simulation: %zu neutron(s) dropped (neutron pool of %zu full); "
+                       "raise the pool capacity to transport them",
+                       sim->neutron_pool.n_dropped,
+                       sim->neutron_pool.capacity);
     }
     if (sim->ion_pool.n_dropped > 0u) {
         /* A drop means deposited energy was lost; the default configuration

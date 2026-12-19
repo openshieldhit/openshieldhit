@@ -127,6 +127,64 @@ static void test_callback_without_user(void) {
     ASSERT_TRUE(run_ctl_should_stop(&ctl, 0.0, 0u) == 1);
 }
 
+/* ---- run_ctl_poll_stop: the stop latch (issue #315) ---------------------- */
+
+/* A stop source that reports a stop only once: the latch must keep it, because
+ * the loop that saw it may not be the one deciding whether to launch more work. */
+static void test_poll_stop_latches_one_shot_callback(void) {
+    struct osh_run_control ctl;
+    int flag = 0;
+
+    osh_run_control_init(&ctl);
+    ctl.should_stop = cb_from_flag;
+    ctl.should_stop_user = &flag;
+
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 0.0, 0u) == 0);
+    ASSERT_TRUE(run_ctl_stop_requested(&ctl) == 0);
+
+    flag = 1;
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 0.0, 0u) == 1);
+
+    /* The source went quiet again, but the stop stays latched. */
+    flag = 0;
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 0.0, 0u) == 1);
+    ASSERT_TRUE(run_ctl_stop_requested(&ctl) == 1);
+
+    /* The plain query is unchanged: it re-asks the callback. */
+    ASSERT_TRUE(run_ctl_should_stop(&ctl, 0.0, 0u) == 0);
+
+    /* A new run re-arms the block. */
+    osh_run_control_start(&ctl, 0.0);
+    ASSERT_TRUE(run_ctl_stop_requested(&ctl) == 0);
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 0.0, 0u) == 0);
+}
+
+static void test_poll_stop_latches_wall_budget(void) {
+    struct osh_run_control ctl;
+
+    osh_run_control_init(&ctl);
+    ctl.wall_budget_s = 10.0;
+
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 9.0, 0u) == 0);
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 10.0, 0u) == 1);
+    /* Latched: an earlier elapsed time no longer matters. */
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 0.0, 0u) == 1);
+}
+
+static void test_poll_stop_null_and_query_only(void) {
+    struct osh_run_control ctl;
+
+    ASSERT_TRUE(run_ctl_poll_stop(NULL, 1.0e9, 0u) == 0);
+    ASSERT_TRUE(run_ctl_stop_requested(NULL) == 0);
+
+    /* The query never polls: an always-stop callback is not consulted. */
+    osh_run_control_init(&ctl);
+    ctl.should_stop = cb_always_stop;
+    ASSERT_TRUE(run_ctl_stop_requested(&ctl) == 0);
+    ASSERT_TRUE(run_ctl_poll_stop(&ctl, 0.0, 0u) == 1);
+    ASSERT_TRUE(run_ctl_stop_requested(&ctl) == 1);
+}
+
 /* ---- start: records the monotonic baseline ------------------------------- */
 
 static void test_start_records_baseline(void) {
@@ -250,6 +308,9 @@ int main(void) {
     test_should_stop_callback();
     test_budget_and_callback_combine_or();
     test_callback_without_user();
+    test_poll_stop_latches_one_shot_callback();
+    test_poll_stop_latches_wall_budget();
+    test_poll_stop_null_and_query_only();
     test_start_records_baseline();
     test_dump_null_and_disabled();
     test_dump_count_cadence();

@@ -9,6 +9,7 @@
 #include "gemca/runtime/osh_gemca_runtime.h"
 #include "openshieldhit/diag.h"
 #include "openshieldhit/status.h"
+#include "physics/neutron/osh_neutron_xsec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -212,22 +213,30 @@ struct osh_transport_context {
                                                                 path through this pointer. */
     struct osh_run_control *run_control;                   /**< Borrowed; clean-stop / wall-budget + dump policy
                                                                 (issues #192 / #193).  NULL = run to completion, no early
-                                                                stop and no periodic dumps.  The inner ion loop reads it
-                                                                (const) to halt new-primary injection; the outer batch
-                                                                loop mutates its dump bookkeeping at each family-complete
-                                                                checkpoint (run_ctl_should_dump) and fires a snapshot
-                                                                through dump_sink.  Non-const because that bookkeeping is
-                                                                updated in place; only the serial outer loop writes it. */
+                                                                stop and no periodic dumps.  The inner ion loop polls it
+                                                                to halt new-primary injection and latches a stop it sees
+                                                                (run_ctl_poll_stop), so the family scheduler and the
+                                                                batch loops stop launching work too (issue #315); the
+                                                                outer batch loop mutates its dump bookkeeping at each
+                                                                family-complete checkpoint (run_ctl_should_dump) and
+                                                                fires a snapshot through dump_sink.  Non-const because
+                                                                both are updated in place; in the serial build one
+                                                                thread does all of it. */
     struct osh_checkpoint_policy const *checkpoint_policy; /**< Borrowed; batch/quiescence cadence (issue #195).
                                                             NULL = FINAL-ONLY: one batch of K = nstat, the fastest
                                                             path, byte-for-byte identical to today.  When set to a
                                                             LIVE policy the family scheduler runs in family-complete
                                                             batches at the configured cadence, reaching a quiescent
                                                             checkpoint at each boundary. */
-    size_t completed_primaries; /**< Out: primaries fully transported by the last run.  Equals
-                                     params.nstat unless a clean stop drained the run early; the
-                                     driver copies it into completed_nstat so output normalises
-                                     by the true count. */
+    size_t completed_primaries;           /**< Out: primaries fully transported by the last run.  Equals
+                                               params.nstat unless a clean stop drained the run early; the
+                                               driver copies it into completed_nstat so output normalises
+                                               by the true count. */
+    struct osh_neutron_xsec neutron_xsec; /**< Run-lifetime neutron cross-section model, compiled by
+                                               osh_transport_run() when the neutron family is on.  Kept
+                                               here, not per neutron pass, because the scheduler drains
+                                               the neutron pool many times per run (issue #315) and the
+                                               model's warn-once set must last the whole run. */
     char warned_boundary_demin_override;
 };
 

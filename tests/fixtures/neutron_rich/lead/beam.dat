@@ -1,0 +1,11 @@
+RNDSEED     89736501          # Random seed
+PRIMARY         1     1        # Proton
+TMAX0       800.0   0.0        # Incident energy; (MeV/nucl)
+BEAMSIGMA     0.0   0.0        # Pencil beam with no size
+BEAMPOS       0.0   0.0  -5.00 # Beam XYZ start pos
+NSTAT         300    -1        # NSTAT, Step of saving
+DELTAE       0.02              # Step relative loss
+DEMIN       0.025              # Minimum Energy step
+STRAGG                         1
+MSCAT                          2
+NUCRE                          1
