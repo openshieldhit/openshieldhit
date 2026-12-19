@@ -61,6 +61,14 @@ scheduler transports a range of ion primaries, then drains every secondary famil
 loop slices the run `[0, nstat)` into batches `[b, b+K)` and runs the family
 scheduler once per batch.
 
+With neutron transport enabled, each ion **dispatch** covers at most one
+wavefront (issue #315). The **wavefront width** controls how many primaries
+the ion kernel can inject at once. Before each fill the family scheduler
+checks actual neutron occupancy, so even a low yield estimate can authorize
+only one fill before the next check. Several fills can accumulate neutrons
+before a **neutron drain**. The outer loop controls the **checkpoint batch**
+and handles dumps and variance folds once all its histories are complete.
+
 A **checkpoint** is the boundary between two batches.  It is the single point
 where the whole simulation is *quiescent* and *family-complete*: every family
 spawned by the completed primaries has been drained into scoring, so a result
@@ -129,7 +137,12 @@ hatch may dump at the inner ion safe point without draining secondaries — an
 **approx** result stamped `families_pending` so it is never mistaken for a
 complete one (`osh_checkpoint_completeness_label()`).  The graceful wall-time stop
 (issue #192) routes its early stop through the family scheduler, so its partial
-save is always family-exact for the primaries that finished.
+save is always family-exact for the primaries that finished.  The ion kernel
+latches the stop in `struct osh_run_control` (`run_ctl_poll_stop()`), so neither
+a later ion dispatch nor a later batch starts once it has been seen, even when
+the stop callback says so only once.  The family scheduler also polls after each
+neutron drain, so a stop that arrives while neutrons drain does not start
+another ion wavefront.
 
 Scheduled dumps also budget their snapshot buffer against the memory budget up
 front (`osh_scoring_mem_estimate::shadow_bytes`), so a periodic dump's cost is

@@ -18,6 +18,7 @@ void osh_run_control_init(struct osh_run_control *ctl) {
     ctl->t_start = 0.0;
     ctl->last_dump_s = 0.0;
     ctl->last_dump_primaries = 0u;
+    ctl->stop_requested = 0;
 }
 
 void osh_run_control_start(struct osh_run_control *ctl, double t_now) {
@@ -29,6 +30,7 @@ void osh_run_control_start(struct osh_run_control *ctl, double t_now) {
      * not t_now: the first time cadence fires once dump_every_s has *elapsed*. */
     ctl->last_dump_s = 0.0;
     ctl->last_dump_primaries = 0u;
+    ctl->stop_requested = 0;
 }
 
 int run_ctl_should_stop(const struct osh_run_control *ctl, double elapsed, size_t completed) {
@@ -44,6 +46,27 @@ int run_ctl_should_stop(const struct osh_run_control *ctl, double elapsed, size_
         return 1;
     }
     return 0;
+}
+
+int run_ctl_poll_stop(struct osh_run_control *ctl, double elapsed, size_t completed) {
+    if (!ctl) {
+        return 0;
+    }
+    if (ctl->stop_requested) {
+        return 1;
+    }
+    if (run_ctl_should_stop(ctl, elapsed, completed)) {
+        ctl->stop_requested = 1;
+        return 1;
+    }
+    return 0;
+}
+
+int run_ctl_stop_requested(struct osh_run_control const *ctl) {
+    if (!ctl) {
+        return 0;
+    }
+    return ctl->stop_requested;
 }
 
 int run_ctl_should_dump(struct osh_run_control *ctl, double elapsed, size_t completed) {

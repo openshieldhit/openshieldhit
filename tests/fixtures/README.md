@@ -22,3 +22,6 @@ Current fixture groups:
 - `test01/`: shared end-to-end style parser inputs.
 - `material/valid/`: material parser acceptance inputs.
 - `material/invalid/`: material parser rejection inputs.
+- `neutron_rich/{lead,boron}/`: beam, geometry and material inputs for 800 MeV
+  protons into thick single-element targets (the reproduction cases of issue
+  #315), driven by the neutron-budget tests in `tests/unit/test_osh_simulation.c`.

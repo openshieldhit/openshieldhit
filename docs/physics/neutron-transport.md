@@ -37,6 +37,16 @@ generation number, and RNG stream.  Dead entries are marked by setting
 `e <= 0` and removed by `osh_neutron_pool_compact()` at the end of each
 wavefront pass.
 
+The pool holds 4 × the ion wavefront width, at least 1024 neutrons, so
+`--pool-capacity` scales it.  It does not have to hold a whole run's neutrons:
+the family scheduler sizes each ion dispatch so the neutrons it is projected to
+bank fit in half the pool, and drains the pool whenever the next dispatch would
+not fit (issue #315).  The other half is headroom for the neutrons that neutron
+reactions add during a drain, and for a dispatch that banks more than
+projected.  A neutron that still finds the pool full is dropped; drops are
+counted in the `neutrons_dropped` profile counter and reported as a warning at
+the end of the run.
+
 ## Flight Sampling
 
 For a neutron with kinetic energy `E` in material `m`, the transport loop

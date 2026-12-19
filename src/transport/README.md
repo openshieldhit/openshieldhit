@@ -35,6 +35,13 @@ Current status:
 - Photon transport remains a stub.
 - The scheduler defines family IDs, fixed-priority selection, pending-work
   flags, and the dispatch ownership point in `osh_transport.c`.
+- With neutron transport enabled, `osh_transport_ion_dispatch_size()` limits
+  each ion dispatch to one wavefront (issue #315). Before each fill the
+  scheduler uses actual occupancy and the highest neutron yield measured in
+  the range to decide whether to drain first. Several fills can share a drain.
+  When neither pool drops particles, the split affects only floating-point
+  summation order because RNG streams are keyed by lineage and global history
+  index.
 - Cross-family feedback is still incomplete: neutron secondaries can be pushed
   back to the neutron pool, but charged secondaries from neutron reactions are
   not yet fed into the ion family and local neutron energy deposits are not yet

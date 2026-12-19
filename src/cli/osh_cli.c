@@ -116,7 +116,8 @@ void osh_cli_print_help(FILE *out, char const *prog) {
     fprintf(out, "  -o, --outdir <dir>    Override output directory\n");
     fprintf(out,
             "      --pool-capacity <n>  Live-history pool size (perf knob; 0 = default; physics unchanged,\n"
-            "                           scored output matches up to FP rounding)\n");
+            "                           scored output matches up to FP rounding); also scales the\n"
+            "                           neutron pool\n");
     fprintf(out,
             "      --mem-budget <size>  Max memory OSH may use for scoring (e.g. 8GB, 512MiB, 80%%);\n"
             "                           a run whose scoring exceeds this is refused. Default: 80%% of\n"

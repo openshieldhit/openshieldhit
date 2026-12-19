@@ -93,6 +93,7 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
                                          struct osh_gemca_runtime const *geom_rt,
                                          struct osh_material_runtime const *material_rt,
                                          struct osh_scoring_runtime *score_rt,
+                                         struct osh_transport_ion_progress *progress,
                                          size_t *completed_out) {
     struct osh_rng_seeding seeding;
     struct osh_transport_params const *params = &transport_ctx->params;
@@ -108,24 +109,19 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
     size_t i;
     size_t step_budget;
     size_t steps_taken;
-    size_t last_report_completed;
-    size_t progress_chunk;
-    size_t progress_base;      /* Global history index at the start of this range. */
-    size_t progress_total;     /* Full run total shown in human-facing progress. */
+    size_t range_completed;    /* Histories of the enclosing range finished, this call included. */
     size_t progress_completed; /* Global completed histories shown in progress. */
-    size_t next_report_completed;
     struct osh_step_segment step_seg;
     /* Deposit target for this worker: its private accumulator set + scratch, or
      * NULL fields that osh_score_target_* resolve to the shared master views —
      * the single-worker baseline, bit-for-bit unchanged (issue #230). */
     struct osh_score_target target;
-    struct osh_transport_profile *prof = wctx->profile; /* per-worker; never the shared master on the hot path */
-    struct osh_run_control const *ctl = transport_ctx->run_control; /* clean-stop / wall-budget policy, or NULL */
+    struct osh_transport_profile *prof = wctx->profile;       /* per-worker; never the shared master on the hot path */
+    struct osh_run_control *ctl = transport_ctx->run_control; /* clean-stop / wall-budget policy, or NULL */
     double ctl_t_start;
     double t_start;
-    double t_last_report;
     double t_phase = 0.0;
-    int stop = 0; /* set once a clean stop is requested: halt injection, keep draining */
+    int stop; /* set once a clean stop is requested: halt injection, keep draining */
     enum osh_status rc = OSH_OK;
 
     /* Per-history seeding context.  Every primary derives independent BEAM and
@@ -169,16 +165,7 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
     }
     steps_taken = 0u;
     primaries_done = 0u;
-    progress_base = wctx->hist_lo;
-    progress_total = params->nstat;
-    if (progress_total < wctx->hist_hi) {
-        progress_total = wctx->hist_hi;
-    }
-    last_report_completed = progress_base;
-    progress_chunk = transport_progress_chunk_size(progress_total);
-    next_report_completed = next_progress_mark(progress_base, progress_chunk, progress_total);
     t_start = osh_monotonic_seconds();
-    t_last_report = t_start;
     /* Measure the wall budget from the run-level start.  The driver always arms
      * the control with osh_run_control_start() before transport begins, so a
      * non-NULL ctl always carries a valid baseline — including a legitimate 0.0
@@ -189,10 +176,9 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
     } else {
         ctl_t_start = t_start;
     }
-
-    if (progress_base == 0u) {
-        report_transport_progress(transport_ctx->diag, progress_base, progress_total, 0u, 0.0);
-    }
+    /* A stop latched earlier in the run (by a previous dispatch of this range,
+     * or by another loop level) means this call injects nothing (issue #315). */
+    stop = run_ctl_stop_requested(ctl);
 
     /* Loop until every requested primary has finished OR a clean stop was
      * requested — but in both cases keep going while the pool is non-empty, so
@@ -214,10 +200,7 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
          * context built without a simulation) falls back to the full capacity —
          * the pre-#213 behaviour. */
         if (!stop && pool->n == 0u && primaries_done < nstat) {
-            width = transport_ctx->ion_wavefront_width;
-            if (width == 0u || width > pool->capacity) {
-                width = pool->capacity;
-            }
+            width = osh_transport_ion_fill_width(transport_ctx);
             n_fill = nstat - primaries_done;
             if (n_fill > width) {
                 n_fill = width;
@@ -333,22 +316,27 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
         if (prof) {
             prof->compact_s += osh_monotonic_seconds() - t_phase;
         }
-        progress_completed = progress_base + primaries_completed;
-        if (progress_completed > progress_total || progress_completed < progress_base) {
-            progress_completed = progress_total;
+        range_completed = progress->completed + primaries_completed;
+        progress_completed = progress->base + range_completed;
+        if (progress_completed > progress->total || progress_completed < progress->base) {
+            progress_completed = progress->total;
         }
-        if (progress_completed > last_report_completed) {
+        if (progress_completed > progress->last_report) {
             double const t_now = osh_monotonic_seconds();
-            int const chunk_reached = (progress_completed >= next_report_completed);
-            int const min_interval_elapsed = ((t_now - t_last_report) >= OSH_TRANSPORT_PROGRESS_MIN_INTERVAL_S);
-            int const max_interval_elapsed = ((t_now - t_last_report) >= OSH_TRANSPORT_PROGRESS_MAX_INTERVAL_S);
-            if (progress_completed == progress_total || (chunk_reached && min_interval_elapsed)
+            double const since_report = t_now - progress->t_last_report;
+            int const chunk_reached = (progress_completed >= progress->next_report);
+            int const min_interval_elapsed = (since_report >= OSH_TRANSPORT_PROGRESS_MIN_INTERVAL_S);
+            int const max_interval_elapsed = (since_report >= OSH_TRANSPORT_PROGRESS_MAX_INTERVAL_S);
+            if (progress_completed == progress->total || (chunk_reached && min_interval_elapsed)
                 || max_interval_elapsed) {
-                report_transport_progress(
-                    transport_ctx->diag, progress_completed, progress_total, primaries_completed, t_now - t_start);
-                last_report_completed = progress_completed;
-                t_last_report = t_now;
-                next_report_completed = next_progress_mark(progress_completed, progress_chunk, progress_total);
+                report_transport_progress(transport_ctx->diag,
+                                          progress_completed,
+                                          progress->total,
+                                          range_completed,
+                                          t_now - progress->t_start);
+                progress->last_report = progress_completed;
+                progress->t_last_report = t_now;
+                progress->next_report = next_progress_mark(progress_completed, progress->chunk, progress->total);
             }
         }
 
@@ -359,7 +347,7 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
          * passes over the secondaries these primaries banked — so the partial
          * result is family-exact for the completed primaries (issue #195). */
         if (!stop && ctl) {
-            stop = run_ctl_should_stop(ctl, osh_monotonic_seconds() - ctl_t_start, primaries_completed);
+            stop = run_ctl_poll_stop(ctl, osh_monotonic_seconds() - ctl_t_start, primaries_completed);
         }
     }
 
@@ -369,88 +357,20 @@ static enum osh_status run_history_range(struct osh_worker_context *wctx,
         *completed_out = primaries_done - pool->n;
     }
 
-    {
-        double const t_end = osh_monotonic_seconds();
-        double const total_s = t_end - t_start;
-        size_t const completed = primaries_done - pool->n;
-        double avg_pps;
-        unsigned int const th = (unsigned int) (total_s / 3600.0);
-        unsigned int const tm = (unsigned int) ((total_s - th * 3600.0) / 60.0);
-        unsigned int const ts = (unsigned int) (total_s - th * 3600.0 - tm * 60.0);
-        char const *complete_label; /* Full-run final path or one checkpoint range. */
-
-        if (total_s > 0.0) {
-            avg_pps = (double) completed / total_s;
-        } else {
-            avg_pps = 0.0;
-        }
-
-        if (prof) {
-            /* Accumulate, never assign: the outer batch loop (osh_transport.c) calls
-             * this range once per checkpoint batch against the same run master, so
-             * wall time and step count must sum across sequential batches exactly as
-             * the per-phase timers and iteration counters above already do.  A bare
-             * assignment would leave total_s/steps reflecting only the last batch —
-             * internally contradictory (e.g. step_s > total_s) and wrong for the
-             * benchmark accounting.  For the default single batch the master is zeroed
-             * once at profiling-enable, so 0 + x is byte-identical to the old path.
-             * This is a distinct axis from osh_transport_profile_merge(), which folds
-             * *concurrent* workers and so combines total_s by max, not sum. */
-            prof->total_s += total_s;
-            prof->steps += (unsigned long long) steps_taken;
-        }
-
-        progress_completed = progress_base + completed;
-        if (progress_completed > progress_total || progress_completed < progress_base) {
-            progress_completed = progress_total;
-        }
-        if (last_report_completed < progress_completed) {
-            report_transport_progress(transport_ctx->diag, progress_completed, progress_total, completed, total_s);
-        }
-        if (stop && completed < nstat) {
-            complete_label = "Transport stopped";
-        } else if (progress_base == 0u && progress_completed == progress_total) {
-            complete_label = "Transport complete";
-        } else {
-            complete_label = "Transport batch complete";
-        }
-
-        /* A clean stop is normal operation, not an error — say so explicitly so
-         * the true (partial) primary count is visible in the run log. */
-        if (stop && completed < nstat) {
-            OSH_DIAG_INFOF(transport_ctx->diag,
-                           "transport: clean stop after %zu of %zu requested primaries "
-                           "(wall budget or stop request); pool drained, output normalised by the true count",
-                           completed,
-                           nstat);
-        }
-
-        if (th > 0u) {
-            OSH_DIAG_INFOF(transport_ctx->diag,
-                           "%s: %zu primaries in %u:%02u:%02u  (avg %.0f primaries/s)",
-                           complete_label,
-                           completed,
-                           th,
-                           tm,
-                           ts,
-                           avg_pps);
-        } else if (tm > 0u) {
-            OSH_DIAG_INFOF(transport_ctx->diag,
-                           "%s: %zu primaries in %02u:%02u  (avg %.0f primaries/s)",
-                           complete_label,
-                           completed,
-                           tm,
-                           ts,
-                           avg_pps);
-        } else {
-            OSH_DIAG_INFOF(transport_ctx->diag,
-                           "%s: %zu primaries in %u s  (avg %.0f primaries/s)",
-                           complete_label,
-                           completed,
-                           ts,
-                           avg_pps);
-        }
+    if (prof) {
+        /* Accumulate, never assign: the scheduler calls this once per ion
+         * dispatch and the outer batch loop once per checkpoint batch, all
+         * against the same run master, so wall time and step count must sum
+         * across calls exactly as the per-phase timers and iteration counters
+         * above already do.  A bare assignment would leave total_s/steps
+         * reflecting only the last call — internally contradictory (e.g.
+         * step_s > total_s) and wrong for the benchmark accounting.  This is a
+         * distinct axis from osh_transport_profile_merge(), which folds
+         * *concurrent* workers and so combines total_s by max, not sum. */
+        prof->total_s += osh_monotonic_seconds() - t_start;
+        prof->steps += (unsigned long long) steps_taken;
     }
+    progress->completed += primaries_done - pool->n;
 
     return rc;
 }
@@ -505,9 +425,11 @@ enum osh_status osh_transport_ion_run_range(struct osh_transport_context *transp
                                             struct osh_score_target const *target,
                                             size_t hist_lo,
                                             size_t hist_hi,
+                                            struct osh_transport_ion_progress *progress,
                                             size_t *completed_out) {
     struct osh_worker_context wctx;
     struct osh_transport_params const *params;
+    struct osh_transport_ion_progress own_progress; /* Used when the caller passes no record. */
     enum osh_status rc;
 
     if (completed_out) {
@@ -562,7 +484,148 @@ enum osh_status osh_transport_ion_run_range(struct osh_transport_context *transp
      * worker a private profile and fold them in with osh_transport_profile_merge(). */
     wctx.profile = transport_ctx->profile;
 
-    return run_history_range(&wctx, transport_ctx, beam_rt, geom_rt, material_rt, score_rt, completed_out);
+    /* Without a caller-owned record this call is a range of its own: open and
+     * close the report around it, as before ranges were split (issue #315). */
+    if (progress) {
+        return run_history_range(
+            &wctx, transport_ctx, beam_rt, geom_rt, material_rt, score_rt, progress, completed_out);
+    }
+    osh_transport_ion_progress_begin(&own_progress, transport_ctx, hist_lo, hist_hi);
+    rc = run_history_range(&wctx, transport_ctx, beam_rt, geom_rt, material_rt, score_rt, &own_progress, completed_out);
+    if (rc == OSH_OK) {
+        osh_transport_ion_progress_end(
+            &own_progress, transport_ctx, run_ctl_stop_requested(transport_ctx->run_control));
+    }
+    return rc;
+}
+
+/* ---- Fill width ---------------------------------------------------------- */
+
+size_t osh_transport_ion_fill_width(struct osh_transport_context const *transport_ctx) {
+    size_t width; /* Primaries per fill [count]. */
+
+    if (!transport_ctx || !transport_ctx->ion_pool) {
+        return 0u;
+    }
+    width = transport_ctx->ion_wavefront_width;
+    if (width == 0u || width > transport_ctx->ion_pool->capacity) {
+        width = transport_ctx->ion_pool->capacity;
+    }
+    return width;
+}
+
+/* ---- Range progress record (issue #315) ---------------------------------- */
+
+void osh_transport_ion_progress_begin(struct osh_transport_ion_progress *progress,
+                                      struct osh_transport_context const *transport_ctx,
+                                      size_t hist_lo,
+                                      size_t hist_hi) {
+    struct osh_diag_sink const *diag; /* Borrowed sink; NULL keeps the report silent. */
+
+    if (!progress) {
+        return;
+    }
+    diag = NULL;
+    progress->total = 0u;
+    if (transport_ctx) {
+        diag = transport_ctx->diag;
+        progress->total = transport_ctx->params.nstat;
+    }
+    if (progress->total < hist_hi) {
+        progress->total = hist_hi;
+    }
+    progress->requested = 0u;
+    if (hist_hi > hist_lo) {
+        progress->requested = hist_hi - hist_lo;
+    }
+    progress->base = hist_lo;
+    progress->completed = 0u;
+    progress->chunk = transport_progress_chunk_size(progress->total);
+    progress->last_report = hist_lo;
+    progress->next_report = next_progress_mark(hist_lo, progress->chunk, progress->total);
+    progress->t_start = osh_monotonic_seconds();
+    progress->t_last_report = progress->t_start;
+
+    if (hist_lo == 0u) {
+        report_transport_progress(diag, 0u, progress->total, 0u, 0.0);
+    }
+}
+
+void osh_transport_ion_progress_end(struct osh_transport_ion_progress const *progress,
+                                    struct osh_transport_context const *transport_ctx,
+                                    int stopped) {
+    struct osh_diag_sink const *diag; /* Borrowed sink; NULL keeps the report silent. */
+    double total_s;                   /* Wall time since the range opened [s]. */
+    double avg_pps;                   /* Mean rate over the range [primaries/s]. */
+    size_t completed;                 /* Histories of the range that finished. */
+    size_t progress_completed;        /* Global completed count shown in the last line. */
+    unsigned int th;
+    unsigned int tm;
+    unsigned int ts;
+    char const *complete_label; /* Full-run final path, one checkpoint range, or a stop. */
+    int stopped_early;          /* A clean stop left histories of the range unrun. */
+
+    if (!progress) {
+        return;
+    }
+    diag = NULL;
+    if (transport_ctx) {
+        diag = transport_ctx->diag;
+    }
+    total_s = osh_monotonic_seconds() - progress->t_start;
+    completed = progress->completed;
+    th = (unsigned int) (total_s / 3600.0);
+    tm = (unsigned int) ((total_s - (th * 3600.0)) / 60.0);
+    ts = (unsigned int) (total_s - (th * 3600.0) - (tm * 60.0));
+    stopped_early = stopped && completed < progress->requested;
+
+    if (total_s > 0.0) {
+        avg_pps = (double) completed / total_s;
+    } else {
+        avg_pps = 0.0;
+    }
+
+    progress_completed = progress->base + completed;
+    if (progress_completed > progress->total || progress_completed < progress->base) {
+        progress_completed = progress->total;
+    }
+    if (progress->last_report < progress_completed) {
+        report_transport_progress(diag, progress_completed, progress->total, completed, total_s);
+    }
+    if (stopped_early) {
+        complete_label = "Transport stopped";
+    } else if (progress->base == 0u && progress_completed == progress->total) {
+        complete_label = "Transport complete";
+    } else {
+        complete_label = "Transport batch complete";
+    }
+
+    /* A clean stop is normal operation, not an error — say so explicitly so
+     * the true (partial) primary count is visible in the run log. */
+    if (stopped_early) {
+        OSH_DIAG_INFOF(diag,
+                       "transport: clean stop after %zu of %zu requested primaries "
+                       "(wall budget or stop request); pool drained, output normalised by the true count",
+                       completed,
+                       progress->requested);
+    }
+
+    if (th > 0u) {
+        OSH_DIAG_INFOF(diag,
+                       "%s: %zu primaries in %u:%02u:%02u  (avg %.0f primaries/s)",
+                       complete_label,
+                       completed,
+                       th,
+                       tm,
+                       ts,
+                       avg_pps);
+    } else if (tm > 0u) {
+        OSH_DIAG_INFOF(
+            diag, "%s: %zu primaries in %02u:%02u  (avg %.0f primaries/s)", complete_label, completed, tm, ts, avg_pps);
+    } else {
+        OSH_DIAG_INFOF(
+            diag, "%s: %zu primaries in %u s  (avg %.0f primaries/s)", complete_label, completed, ts, avg_pps);
+    }
 }
 
 /* ---- Progress helpers ---------------------------------------------------- */

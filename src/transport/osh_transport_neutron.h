@@ -34,6 +34,12 @@ struct osh_score_target;
  * Energy deposits from captures and recoils are currently not scored
  * (osh_scoring_score_point() is not yet implemented).
  *
+ * The family scheduler calls this once per drain, possibly many times per run
+ * (issue #315).  The cross-section model is therefore compiled once per run
+ * into @c transport_ctx->neutron_xsec by osh_transport_run(), and each pass
+ * adds its step, interaction, cutoff and escape counts to the pool's run
+ * totals instead of logging them at INFO.
+ *
  * @param transport_ctx  Must have neutron_pool and nuclear_handler set.
  * @param beam_rt        Unused (no primary beam refill for neutrons).
  * @param score_rt       Scoring runtime the step deposits into.

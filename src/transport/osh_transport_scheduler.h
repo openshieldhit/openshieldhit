@@ -1,6 +1,8 @@
 #ifndef OSH_TRANSPORT_SCHEDULER_H
 #define OSH_TRANSPORT_SCHEDULER_H
 
+#include <stddef.h>
+
 #include "openshieldhit/status.h"
 
 #ifdef __cplusplus
@@ -89,6 +91,71 @@ void osh_transport_scheduler_set_has_work(struct osh_transport_scheduler *schedu
  */
 int osh_transport_scheduler_next(struct osh_transport_scheduler const *scheduler,
                                  enum osh_transport_family *family_out);
+
+/**
+ * @brief Fraction of the neutron pool one ion dispatch may fill, by projection.
+ *
+ * @details The other half is headroom: for the neutrons that neutron
+ * interactions add during the drain before the neutron pass compacts, and for
+ * a dispatch whose neutron yield fluctuates above the projection (issue #315).
+ */
+#define OSH_TRANSPORT_NEUTRON_FILL_TARGET 0.5
+
+/**
+ * @brief Neutron yield assumed for a range's first ion dispatch [neutrons/primary].
+ *
+ * @details Used until a dispatch has measured the yield.  Deliberately high —
+ * the 800 MeV proton cases of issue #315 give 1.6 (lead) to 2.5 (boron) — so
+ * the first dispatch is small: it only calibrates the yield for the next ones.
+ */
+#define OSH_TRANSPORT_NEUTRON_YIELD_PRIOR 32.0
+
+/**
+ * @brief Smallest neutron yield used in the projection [neutrons/primary].
+ *
+ * @details Keeps the projection well-defined when a fill banks no neutrons.
+ */
+#define OSH_TRANSPORT_NEUTRON_YIELD_FLOOR 0.01
+
+/**
+ * @brief Number of primaries the next ion dispatch may inject (issue #315).
+ *
+ * @details
+ * The scheduler checks actual neutron occupancy after every ion wavefront.
+ * Several wavefronts can bank neutrons before a drain. Even a yield of zero
+ * only authorizes one fill before the next check. The projected number of
+ * primaries that fit in the remaining budget is
+ *
+ *     fit = (OSH_TRANSPORT_NEUTRON_FILL_TARGET · @p neutron_capacity − @p neutron_count)
+ *           / max(@p yield, OSH_TRANSPORT_NEUTRON_YIELD_FLOOR)
+ *
+ * Dispatch one wavefront (or the shorter tail of the range) if it fits.
+ * Otherwise drain any waiting neutrons first. With an empty pool, dispatch
+ * as many primaries as fit and at least one so the run always progresses.
+ *
+ * The answer depends only on counts, so a seeded run always gets the same
+ * schedule.  It is a projection, not a guarantee: a dispatch can produce more
+ * neutrons than projected, and any that find the pool full are counted as
+ * dropped and warned about.
+ *
+ * @p yield must be finite.  The scheduler derives it from integer counts (a
+ * dispatch's neutrons over its completed primaries, never 0 of them), so it
+ * always is; NaN and infinity are not checked for, because code built with
+ * -ffast-math may not see them.
+ *
+ * @param[in] width             Ion wavefront width (primaries per ion-pool fill); 0 is taken as 1.
+ * @param[in] remaining         Primaries of the range not yet dispatched.
+ * @param[in] neutron_capacity  Neutron-pool capacity [slots].
+ * @param[in] neutron_count     Neutrons waiting in the pool.
+ * @param[in] yield             Neutrons banked per primary (finite): the highest a dispatch of
+ *                              this range has measured, or OSH_TRANSPORT_NEUTRON_YIELD_PRIOR.
+ *                              Values below OSH_TRANSPORT_NEUTRON_YIELD_FLOOR are raised to it.
+ *
+ * @returns Primaries to dispatch now, at most one wavefront and at most
+ *          @p remaining. Zero means drain first or the range is empty.
+ */
+size_t osh_transport_ion_dispatch_size(
+    size_t width, size_t remaining, size_t neutron_capacity, size_t neutron_count, double yield);
 
 /**
  * @brief Return a human-readable name for a transport family.
